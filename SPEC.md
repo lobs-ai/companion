@@ -562,19 +562,31 @@ XcodeGen        — project generation (dev tooling)
 
 ---
 
-## 10. Open Questions
+## 10. Resolved Decisions and Open Questions
 
-1. **Tool execution model:** When the agent calls `exec("rm -rf node_modules")` — does Swift show the confirmation dialog? Or does the Node.js runtime handle it and Swift just displays the result? We should default to "Swift shows confirmation for destructive ops, Node.js handles non-destructive ones."
+### Resolved
 
-2. **Context window management:** What's the right strategy for long sessions? Automatic summarization? Manual compaction? A combination? We should experiment in Phase 1.
+**Tool confirmation (was Q1).** The Node runtime classifies each tool call and emits `requires_confirmation: bool` in the `tool_call` bridge message. Swift renders the confirm/reject UI and returns the decision. Swift does not inspect tool semantics — classification stays in the agent layer where the tool registry lives.
 
-3. **LM Studio integration:** Should the app detect if LM Studio is running and offer to use a local model? This would be a big quality-of-life win for offline use. Worth planning for even if not in Phase 1.
+**Context window policy v1 (was Q2).** Keep the last 20 turns verbatim. Older turns are collapsed into a rolling summary, regenerated every 10 turns. Pinned context (AGENTS.md, project metadata, recent git state) always sits in the system prompt and is never summarized. Permanent memory is pulled in on demand via search, not prepended. Revisit after Phase 4 with real session data.
 
-4. **Session naming and organization:** How should sessions be named, tagged, and searched? Flat list? Hierarchical by project? Tagged? We can defer this to Phase 5 but should have a plan.
+**Session organization v1 (was Q4).** Flat list, sorted by last-active. Auto-name format: `{project-slug}-{YYYYMMDD}-{shortHash}`. User-editable title defaults to the first user message, truncated. Free-form optional tags. Context panel surfaces three views: recent (7 days), by project (grouped), all (searchable). No folders, no hierarchy.
 
-5. **Memory storage format:** SQLite for semantic memory, JSON for structured facts. Should we add a graph database layer for relationships between facts? Probably not at first, but worth noting as an escalation path.
+**API key storage (was Q6).** Keys live in `~/.lobs-companion/keys.json`, chmod 600, as plain JSON:
 
-6. **API key management:** Store in macOS Keychain. But how does the Node.js runtime access them? XPC call to Swift, which reads from Keychain and passes the key back. More complex than we want for Phase 1 — consider a simpler intermediate solution for initial development.
+```json
+{ "anthropic": "sk-...", "openai": "...", "openrouter": "..." }
+```
+
+The Node runtime reads this file directly at startup — no Swift ↔ Node round-trip, no Keychain, no XPC. Simpler for Phase 1 and matches the single-user local-only threat model. If the threat model changes (e.g., shared machine, sync across devices), migrate to Keychain later.
+
+### Still open
+
+**LM Studio integration.** Auto-detect a running LM Studio instance and offer it as a provider. Nice-to-have for offline use. Defer to post-Phase 5.
+
+**Memory storage escalation.** SQLite + JSON is enough for v1. A graph layer for fact relationships may be worth it later but is not needed to ship.
+
+**Crash recovery detail.** Transcript is appended as JSONL per turn so Swift can replay on relaunch. Still open: whether in-flight tool calls at crash time should resume, prompt the user, or be discarded. Default to discard for now.
 
 ---
 
