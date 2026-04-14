@@ -482,13 +482,34 @@ async function main() {
   if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
     console.error("Usage: companion-runtime --project <path>");
     console.error("       companion-runtime --resume <session-id>");
+    console.error("       companion-runtime --daemon [--socket <path>]");
     console.error("");
     console.error("Options:");
     console.error("  --project <path>   Project directory to work in");
     console.error("  --resume <id>      Resume an existing session");
     console.error("  --list            List all sessions");
+    console.error("  --daemon          Run as daemon listening on Unix socket");
+    console.error("  --socket <path>   Unix socket path (default: ~/.lobs-companion/run/agent.sock)");
     console.error("  --help, -h        Show this help message");
     process.exit(1);
+  }
+
+  if (args[0] === "--daemon") {
+    const { startDaemon } = await import("./daemon.js");
+    let socketPath: string | undefined;
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--socket" && i + 1 < args.length) {
+        socketPath = args[i + 1];
+        i++;
+      }
+    }
+    if (socketPath) {
+      process.env.COMPANION_SOCKET = socketPath;
+    }
+    console.error("Starting daemon mode...");
+    await startDaemon();
+    console.error("ready");
+    return;
   }
 
   if (args[0] === "--list") {
