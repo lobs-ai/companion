@@ -104,6 +104,21 @@ export function getReadSnapshot(filePath: string): ReadSnapshot | undefined {
   return readSnapshots.get(filePath);
 }
 
+// ── Policy (for @agentic/permissions) ───────────────────────────────────────
+
+export const readToolPolicy = {
+  name: "read",
+  inspect(input: Record<string, unknown>, cwd: string) {
+    const raw = (input.file_path as string) ?? (input.path as string);
+    const effectivePaths = raw ? [resolveToCwd(raw, cwd)] : [];
+    return {
+      effectivePaths,
+      category: "read" as const,
+      dangerLevel: "low" as const,
+    };
+  },
+};
+
 // ── Tool Implementation ──────────────────────────────────────────────────────
 
 export async function readTool(

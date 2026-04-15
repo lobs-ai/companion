@@ -12,6 +12,21 @@ import type { ToolDefinition } from "./types.js";
 import { resolveToCwd } from "./path-utils.js";
 import { hasRecentlyReadFile, getReadSnapshot, createReadSnapshot, updateReadSnapshot } from "./read.js";
 
+// ── Policy (for @agentic/permissions) ───────────────────────────────────────
+
+export const editToolPolicy = {
+  name: "edit",
+  inspect(input: Record<string, unknown>, cwd: string) {
+    const raw = (input.file_path as string) ?? (input.path as string);
+    const effectivePaths = raw ? [resolveToCwd(raw, cwd)] : [];
+    return {
+      effectivePaths,
+      category: "write" as const,
+      dangerLevel: "med" as const,
+    };
+  },
+};
+
 // ── Tool Definition ──────────────────────────────────────────────────────────
 
 export const editToolDefinition: ToolDefinition = {

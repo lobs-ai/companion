@@ -99,6 +99,36 @@ function extractCwdMarker(stdout: string): { cleaned: string; detectedCwd: strin
   return { cleaned: stdout.slice(0, m.index ?? stdout.length), detectedCwd: m[1]! };
 }
 
+// ── Policy (for @agentic/permissions) ───────────────────────────────────────
+
+const DANGEROUS_SHELL_PATTERNS = [
+  /\brm\s+-rf\b/,
+  /\bsudo\b/,
+  /\bmkfs\b/,
+  /\bdd\s+if=/,
+  /:\(\)\{\s*:\|:&\s*\};:/, // fork bomb
+];
+
+export const execToolPolicy = {
+  name: "exec",
+  inspect(input: Record<string, unknown>, _cwd: string) {
+    const cmd = (input.cmd as string) ?? (input.command as string) ?? "";
+    const trimmed = cmd.trim();
+    // Extract first "word" for prefix match.
+    const firstToken = trimmed.split(/\s+/, 1)[0] ?? "";
+    // For better matching, also capture "git status" style two-word prefix.
+    const firstTwo = trimmed.split(/\s+/).slice(0, 2).join(" ");
+    const commandPrefix = firstTwo || firstToken;
+
+    const dangerous = DANGEROUS_SHELL_PATTERNS.some((re) => re.test(trimmed));
+    return {
+      commandPrefix,
+      category: "shell" as const,
+      dangerLevel: dangerous ? ("high" as const) : ("med" as const),
+    };
+  },
+};
+
 // ── Tool Implementation ──────────────────────────────────────────────────────
 
 export async function execTool(
