@@ -1,0 +1,129 @@
+/**
+ * Frontend bridge — wraps Tauri invoke + event.listen against the task daemon.
+ *
+ * The store listens for runtime events and mutates state; UI calls bridge
+ * functions to send commands. When the runtime is absent (web preview), these
+ * calls no-op and the store falls back to its in-memory mock simulation.
+ */
+
+import type {
+  Plan,
+  PlanStep,
+  ProjectRecord,
+  RoutineRecord,
+  TaskRecord,
+} from "../types-bridge";
+
+let invoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
+let listen:
+  | (<T>(event: string, handler: (e: { payload: T }) => void) => Promise<() => void>)
+  | null = null;
+
+async function loadTauri(): Promise<boolean> {
+  try {
+    const core = await import("@tauri-apps/api/core");
+    const event = await import("@tauri-apps/api/event");
+    invoke = core.invoke as typeof invoke;
+    listen = event.listen as unknown as typeof listen;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface BridgeHandlers {
+  onHydrated?: (p: { projects: ProjectRecord[]; tasks: TaskRecord[]; routines: RoutineRecord[] }) => void;
+  onTaskCreated?: (p: { task: TaskRecord }) => void;
+  onTaskPlanReady?: (p: { taskId: string; plan: Plan }) => void;
+  onTaskStatus?: (p: { taskId: string; status: string }) => void;
+  onTaskStepStatus?: (p: { taskId: string; stepId: string; status: string }) => void;
+  onTaskActivity?: (p: { taskId: string; event: Record<string, unknown> }) => void;
+  onTaskApproval?: (p: { taskId: string; approval: Record<string, unknown> }) => void;
+  onTaskArtifact?: (p: { taskId: string; artifact: Record<string, unknown> }) => void;
+  onTaskToolCall?: (p: { taskId: string; toolCallId: string; name: string; input: Record<string, unknown>; status: string }) => void;
+  onTaskFinished?: (p: { taskId: string; status: string }) => void;
+  onProjectUpserted?: (p: { project: ProjectRecord }) => void;
+  onRoutineUpserted?: (p: { routine: RoutineRecord }) => void;
+  onRoutineDeleted?: (p: { id: string }) => void;
+  onRuntimeClosed?: () => void;
+}
+
+export async function initBridge(handlers: BridgeHandlers): Promise<boolean> {
+  const ok = await loadTauri();
+  if (!ok || !invoke || !listen) return false;
+
+  const subs: Array<() => void> = [];
+  const sub = async <T>(event: string, fn?: (p: T) => void) => {
+    if (!fn) return;
+    const off = await listen!<T>(event, (e) => fn(e.payload));
+    subs.push(off);
+  };
+
+  await sub("task:hydrated", handlers.onHydrated);
+  await sub("task:task_created", handlers.onTaskCreated);
+  await sub("task:task_plan_ready", handlers.onTaskPlanReady);
+  await sub("task:task_status", handlers.onTaskStatus);
+  await sub("task:task_step_status", handlers.onTaskStepStatus);
+  await sub("task:task_activity", handlers.onTaskActivity);
+  await sub("task:task_approval", handlers.onTaskApproval);
+  await sub("task:task_artifact", handlers.onTaskArtifact);
+  await sub("task:task_tool_call", handlers.onTaskToolCall);
+  await sub("task:task_finished", handlers.onTaskFinished);
+  await sub("task:project_upserted", handlers.onProjectUpserted);
+  await sub("task:routine_upserted", handlers.onRoutineUpserted);
+  await sub("task:routine_deleted", handlers.onRoutineDeleted);
+  await sub<null>("task:runtime_closed", () => handlers.onRuntimeClosed?.());
+
+  try {
+    await invoke("task_bridge_start");
+  } catch (err) {
+    console.error("[bridge] start failed:", err);
+    subs.forEach((off) => off());
+    return false;
+  }
+  return true;
+}
+
+async function send(msg: Record<string, unknown>): Promise<void> {
+  if (!invoke) return;
+  try {
+    await invoke("task_bridge_send", { msg });
+  } catch (err) {
+    console.error("[bridge] send failed:", err);
+  }
+}
+
+export const bridge = {
+  hydrate: () => send({ type: "hydrate", params: {} }),
+
+  startTask: (taskId: string, projectId: string, prompt: string, routineId?: string) =>
+    send({ type: "task_start", params: { taskId, projectId, prompt, routineId } }),
+
+  approvePlan: (taskId: string, editedSteps?: PlanStep[]) =>
+    send({ type: "task_approve_plan", params: { taskId, editedSteps } }),
+
+  rejectPlan: (taskId: string) => send({ type: "task_reject_plan", params: { taskId } }),
+
+  resolveApproval: (taskId: string, approvalId: string, approved: boolean) =>
+    send({ type: "task_resolve_approval", params: { taskId, approvalId, approved } }),
+
+  steer: (taskId: string, text: string) => send({ type: "task_steer", params: { taskId, text } }),
+  cancel: (taskId: string) => send({ type: "task_cancel", params: { taskId } }),
+  pause: (taskId: string) => send({ type: "task_pause", params: { taskId } }),
+  resume: (taskId: string) => send({ type: "task_resume", params: { taskId } }),
+
+  createProject: (project: Omit<ProjectRecord, "id" | "createdAt" | "lastActiveAt">) =>
+    send({ type: "project_create", params: { project } }),
+  updateProject: (id: string, updates: Partial<ProjectRecord>) =>
+    send({ type: "project_update", params: { id, updates } }),
+
+  createRoutine: (routine: Omit<RoutineRecord, "id" | "createdAt">) =>
+    send({ type: "routine_create", params: { routine } }),
+  updateRoutine: (id: string, updates: Partial<RoutineRecord>) =>
+    send({ type: "routine_update", params: { id, updates } }),
+  deleteRoutine: (id: string) => send({ type: "routine_delete", params: { id } }),
+};
+
+export function isBridgeReady(): boolean {
+  return invoke !== null;
+}

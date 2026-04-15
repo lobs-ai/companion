@@ -512,6 +512,22 @@ async function main() {
     return;
   }
 
+  if (args[0] === "--task-daemon") {
+    const { startTaskDaemon } = await import("./task-daemon.js");
+    let socketPath: string | undefined;
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--socket" && i + 1 < args.length) {
+        socketPath = args[i + 1];
+        i++;
+      }
+    }
+    if (socketPath) process.env.COMPANION_TASK_SOCKET = socketPath;
+    console.error("Starting task daemon...");
+    await startTaskDaemon();
+    console.error("ready");
+    return;
+  }
+
   if (args[0] === "--list") {
     const sessions = listSessions();
     if (sessions.length === 0) {

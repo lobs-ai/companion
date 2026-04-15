@@ -1,0 +1,246 @@
+/**
+ * Task daemon — Unix socket server speaking the Cowork task protocol.
+ *
+ * Separate from the legacy chat daemon in daemon.ts: that one models
+ * sessions/messages; this one models projects/tasks/routines and runs the
+ * plan-first engine. The Tauri shell spawns this daemon.
+ *
+ * Protocol is JSON-RPC-lite: one JSON object per line, `{type, params}` shape.
+ */
+
+import { createServer, type Socket } from "node:net";
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { homedir } from "node:os";
+import {
+  createResilientClient,
+  type LLMClient,
+  type ToolDefinition,
+} from "@agentic/llm";
+import { getToolDefinitions, registerTool, resetHookRegistry } from "@agentic/runner";
+import { ALL_TOOLS } from "@agentic/tools";
+import { loadKeyConfig } from "@agentic/config";
+import type {
+  FrontendToRuntimeMessage,
+  RuntimeToFrontendMessage,
+  ProjectRecord,
+} from "./task-protocol.js";
+import {
+  createProject,
+  createRoutine,
+  createTask,
+  deleteRoutine,
+  listProjects,
+  listRoutines,
+  listTasks,
+  saveProject,
+  saveRoutine,
+  updateProject,
+  updateRoutine,
+} from "./task-store.js";
+import { TaskEngine } from "./task-engine.js";
+import { RoutineScheduler } from "./scheduler.js";
+
+const COMPANION_HOME = resolve(homedir(), ".lobs-companion");
+const RUN_DIR = join(COMPANION_HOME, "run");
+const SOCKET_PATH =
+  process.env.COMPANION_TASK_SOCKET ?? join(RUN_DIR, "task.sock");
+
+class TaskDaemon {
+  private server = createServer();
+  private clients = new Set<Socket>();
+  private engine!: TaskEngine;
+  private scheduler!: RoutineScheduler;
+  private llm!: LLMClient;
+
+  async init(): Promise<void> {
+    if (!existsSync(RUN_DIR)) mkdirSync(RUN_DIR, { recursive: true });
+
+    const keys = loadKeyConfig({ configDir: COMPANION_HOME, silent: true, injectEnv: true });
+    const model = pickModel(keys);
+    this.llm = createResilientClient(model);
+
+    resetHookRegistry();
+    for (const tool of ALL_TOOLS) {
+      registerTool(tool.definition.name, {
+        definition: tool.definition as unknown as ToolDefinition,
+        execute: async (params, cwd) => {
+          const r = await tool.executor(params, cwd);
+          return typeof r === "string" ? { output: r } : { output: r.result };
+        },
+      });
+    }
+    const toolDefs = getToolDefinitions([
+      "read",
+      "write",
+      "edit",
+      "exec",
+      "ls",
+      "grep",
+      "glob",
+      "find_files",
+    ]) as unknown as ToolDefinition[];
+
+    this.engine = new TaskEngine({
+      llm: this.llm,
+      toolDefs,
+      emit: (msg) => this.broadcast(msg),
+      resolveProject: (id) => listProjects().find((p) => p.id === id) ?? null,
+    });
+
+    this.scheduler = new RoutineScheduler(async ({ routine }) => {
+      const task = createTask({
+        projectId: routine.projectId,
+        prompt: routine.promptTemplate,
+        routineId: routine.id,
+      });
+      this.broadcast({ type: "task_created", params: { task } });
+      await this.engine.start(task);
+      if (routine.autoApprovePlan) {
+        // Give the plan a moment to settle, then auto-approve.
+        setTimeout(() => this.engine.approvePlan(task.id), 500);
+      }
+    });
+    this.scheduler.start();
+  }
+
+  listen(): Promise<void> {
+    this.server.on("connection", (socket) => this.handleConnection(socket));
+    return new Promise((resolve) => {
+      if (existsSync(SOCKET_PATH)) unlinkSync(SOCKET_PATH);
+      writeFileSync(join(RUN_DIR, "task.pid"), String(process.pid));
+      this.server.listen(SOCKET_PATH, () => {
+        console.error(`[task-daemon] Listening on ${SOCKET_PATH}`);
+        resolve();
+      });
+    });
+  }
+
+  private broadcast(msg: RuntimeToFrontendMessage): void {
+    const line = JSON.stringify(msg) + "\n";
+    for (const c of this.clients) {
+      try {
+        c.write(line);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private handleConnection(socket: Socket): void {
+    this.clients.add(socket);
+    let buffer = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString();
+      let idx: number;
+      while ((idx = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line) as FrontendToRuntimeMessage;
+          this.handle(msg).catch((err) => console.error("[task-daemon]", err));
+        } catch (err) {
+          console.error("[task-daemon] parse", err);
+        }
+      }
+    });
+    socket.on("close", () => this.clients.delete(socket));
+    socket.on("error", () => this.clients.delete(socket));
+  }
+
+  private async handle(msg: FrontendToRuntimeMessage): Promise<void> {
+    switch (msg.type) {
+      case "hydrate": {
+        this.broadcast({
+          type: "hydrated",
+          params: {
+            projects: listProjects(),
+            tasks: listTasks(),
+            routines: listRoutines(),
+          },
+        });
+        return;
+      }
+      case "task_start": {
+        const { taskId, projectId, prompt, routineId } = msg.params;
+        const task = createTask({ id: taskId, projectId, prompt, routineId });
+        this.broadcast({ type: "task_created", params: { task } });
+        await this.engine.start(task);
+        return;
+      }
+      case "task_approve_plan": {
+        this.engine.approvePlan(msg.params.taskId, msg.params.editedSteps);
+        return;
+      }
+      case "task_reject_plan": {
+        this.engine.rejectPlan(msg.params.taskId);
+        return;
+      }
+      case "task_resolve_approval": {
+        this.engine.resolveApproval(
+          msg.params.taskId,
+          msg.params.approvalId,
+          msg.params.approved,
+        );
+        return;
+      }
+      case "task_steer": {
+        this.engine.steer(msg.params.taskId, msg.params.text);
+        return;
+      }
+      case "task_cancel": {
+        this.engine.cancel(msg.params.taskId);
+        return;
+      }
+      case "task_pause": {
+        this.engine.pause(msg.params.taskId);
+        return;
+      }
+      case "task_resume": {
+        this.engine.resume(msg.params.taskId);
+        return;
+      }
+      case "project_create": {
+        const project = createProject(msg.params.project);
+        this.broadcast({ type: "project_upserted", params: { project } });
+        return;
+      }
+      case "project_update": {
+        const project = updateProject(msg.params.id, msg.params.updates);
+        if (project) this.broadcast({ type: "project_upserted", params: { project } });
+        return;
+      }
+      case "routine_create": {
+        const routine = createRoutine(msg.params.routine);
+        this.broadcast({ type: "routine_upserted", params: { routine } });
+        return;
+      }
+      case "routine_update": {
+        const routine = updateRoutine(msg.params.id, msg.params.updates);
+        if (routine) this.broadcast({ type: "routine_upserted", params: { routine } });
+        return;
+      }
+      case "routine_delete": {
+        deleteRoutine(msg.params.id);
+        this.broadcast({ type: "routine_deleted", params: { id: msg.params.id } });
+        return;
+      }
+    }
+  }
+}
+
+function pickModel(keys: ReturnType<typeof loadKeyConfig>): string {
+  if (keys.anthropic?.keys[0]?.key) return "anthropic/claude-sonnet-4-20250514";
+  if (keys.openai?.keys[0]?.key) return "openai/gpt-4o";
+  return "anthropic/claude-sonnet-4-20250514";
+}
+
+export async function startTaskDaemon(): Promise<void> {
+  const daemon = new TaskDaemon();
+  await daemon.init();
+  await daemon.listen();
+
+  process.on("SIGTERM", () => process.exit(0));
+  process.on("SIGINT", () => process.exit(0));
+}
