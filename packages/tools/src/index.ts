@@ -32,27 +32,27 @@ export {
 } from "./read.js";
 
 // ── Tools ────────────────────────────────────────────────────────────────────
-export { readToolDefinition, readTool } from "./read.js";
-export { writeToolDefinition, writeTool } from "./write.js";
-export { editToolDefinition, editTool } from "./edit.js";
-export { execToolDefinition, execTool } from "./exec.js";
-export { lsToolDefinition, lsTool } from "./ls.js";
-export { grepToolDefinition, grepTool } from "./grep.js";
-export { globToolDefinition, globTool } from "./glob.js";
-export { findFilesToolDefinition, findFilesTool } from "./find-files.js";
-export { codeSearchToolDefinition, codeSearchTool } from "./code-search.js";
+export { readToolDefinition, readTool, readToolPolicy } from "./read.js";
+export { writeToolDefinition, writeTool, writeToolPolicy } from "./write.js";
+export { editToolDefinition, editTool, editToolPolicy } from "./edit.js";
+export { execToolDefinition, execTool, execToolPolicy } from "./exec.js";
+export { lsToolDefinition, lsTool, lsToolPolicy } from "./ls.js";
+export { grepToolDefinition, grepTool, grepToolPolicy } from "./grep.js";
+export { globToolDefinition, globTool, globToolPolicy } from "./glob.js";
+export { findFilesToolDefinition, findFilesTool, findFilesToolPolicy } from "./find-files.js";
+export { codeSearchToolDefinition, codeSearchTool, codeSearchToolPolicy } from "./code-search.js";
 
 // ── Tool registry helpers ────────────────────────────────────────────────────
 import type { ToolEntry } from "./types.js";
-import { readToolDefinition, readTool } from "./read.js";
-import { writeToolDefinition, writeTool } from "./write.js";
-import { editToolDefinition, editTool } from "./edit.js";
-import { execToolDefinition, execTool } from "./exec.js";
-import { lsToolDefinition, lsTool } from "./ls.js";
-import { grepToolDefinition, grepTool } from "./grep.js";
-import { globToolDefinition, globTool } from "./glob.js";
-import { findFilesToolDefinition, findFilesTool } from "./find-files.js";
-import { codeSearchToolDefinition, codeSearchTool } from "./code-search.js";
+import { readToolDefinition, readTool, readToolPolicy } from "./read.js";
+import { writeToolDefinition, writeTool, writeToolPolicy } from "./write.js";
+import { editToolDefinition, editTool, editToolPolicy } from "./edit.js";
+import { execToolDefinition, execTool, execToolPolicy } from "./exec.js";
+import { lsToolDefinition, lsTool, lsToolPolicy } from "./ls.js";
+import { grepToolDefinition, grepTool, grepToolPolicy } from "./grep.js";
+import { globToolDefinition, globTool, globToolPolicy } from "./glob.js";
+import { findFilesToolDefinition, findFilesTool, findFilesToolPolicy } from "./find-files.js";
+import { codeSearchToolDefinition, codeSearchTool, codeSearchToolPolicy } from "./code-search.js";
 
 /**
  * All built-in tool entries as a flat array.
@@ -74,6 +74,22 @@ export const ALL_TOOLS: ToolEntry[] = [
  * All tool definitions (for passing to the Anthropic API).
  */
 export const ALL_TOOL_DEFINITIONS = ALL_TOOLS.map((t) => t.definition);
+
+/**
+ * All built-in tool policies, keyed by tool name.
+ * Consumed by @agentic/permissions to build a PermissionChecker.
+ */
+export const ALL_TOOL_POLICIES: Record<string, { name: string; inspect: (input: Record<string, unknown>, cwd: string) => { effectivePaths?: string[]; commandPrefix?: string; category: "read" | "write" | "shell" | "network" | "delete" | "meta"; dangerLevel: "low" | "med" | "high" } }> = {
+  read: readToolPolicy,
+  write: writeToolPolicy,
+  edit: editToolPolicy,
+  exec: execToolPolicy,
+  ls: lsToolPolicy,
+  grep: grepToolPolicy,
+  glob: globToolPolicy,
+  find_files: findFilesToolPolicy,
+  code_search: codeSearchToolPolicy,
+};
 
 /**
  * Execute a tool by name.

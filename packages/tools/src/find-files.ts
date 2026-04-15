@@ -11,6 +11,20 @@ import type { ToolDefinition } from "./types.js";
 import { capOutput } from "./output-cap.js";
 import { resolveToCwd } from "./path-utils.js";
 
+// ── Policy (for @agentic/permissions) ───────────────────────────────────────
+
+export const findFilesToolPolicy = {
+  name: "find_files",
+  inspect(input: Record<string, unknown>, cwd: string) {
+    const raw = (input.path as string) ?? ".";
+    return {
+      effectivePaths: [resolveToCwd(raw, cwd)],
+      category: "read" as const,
+      dangerLevel: "low" as const,
+    };
+  },
+};
+
 // ── Tool Definition ──────────────────────────────────────────────────────────
 
 export const findFilesToolDefinition: ToolDefinition = {

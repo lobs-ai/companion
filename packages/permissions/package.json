@@ -1,0 +1,49 @@
+{
+  "name": "@agentic/permissions",
+  "version": "0.1.0",
+  "description": "Permissions & approvals engine for AI agents — Claude Code-style modes, rules, and audit log",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./bridge-events": {
+      "import": "./dist/bridge-events.js",
+      "types": "./dist/bridge-events.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test 'dist-test/**/*.test.js'",
+    "clean": "rm -rf dist dist-test"
+  },
+  "dependencies": {
+    "picomatch": "^4.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.39",
+    "@types/picomatch": "^3.0.1",
+    "typescript": "^5.8.3"
+  },
+  "keywords": [
+    "permissions",
+    "approvals",
+    "agent",
+    "ai",
+    "security",
+    "audit"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

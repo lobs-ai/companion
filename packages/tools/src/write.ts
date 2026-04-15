@@ -39,6 +39,21 @@ export const writeToolDefinition: ToolDefinition = {
   },
 };
 
+// ── Policy (for @agentic/permissions) ───────────────────────────────────────
+
+export const writeToolPolicy = {
+  name: "write",
+  inspect(input: Record<string, unknown>, cwd: string) {
+    const raw = (input.file_path as string) ?? (input.path as string);
+    const effectivePaths = raw ? [resolveToCwd(raw, cwd)] : [];
+    return {
+      effectivePaths,
+      category: "write" as const,
+      dangerLevel: "med" as const,
+    };
+  },
+};
+
 // ── Tool Implementation ──────────────────────────────────────────────────────
 
 export async function writeTool(
