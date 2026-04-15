@@ -4,9 +4,11 @@ Instructions for AI agents working on this repository.
 
 ## What this repo is
 
-A macOS-native AI collaborator. React (TypeScript) owns the UI; a Node.js/TypeScript agent runtime owns the brain. The two halves are bridged via JSON-RPC over a Unix domain socket, with Tauri (Rust) as the native macOS shell. Built on the seeded `@companion/*` packages (config, llm, memory, runner, tools) in `packages/`.
+Lobs Companion — a macOS-native AI collaborator. React (TypeScript) owns the UI; a Node.js/TypeScript agent runtime owns the brain. The two halves are bridged via JSON-RPC over a Unix domain socket, with Tauri (Rust) as the native macOS shell.
 
-See `SPEC.md` for the design and `IMPLEMENTATION.md` for milestones and exit criteria. Read both before making architectural choices.
+The `@companion/*` packages in `packages/` form the agent runtime. The `app/` directory contains the Tauri + React shell.
+
+Read `SPEC.md` for the design and `IMPLEMENTATION.md` for milestones and exit criteria. Read both before making architectural choices.
 
 ## User
 
