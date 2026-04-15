@@ -153,6 +153,14 @@ async fn list_provider_models(args: ListModelsArgs) -> Result<Vec<ModelInfo>, St
             "https://open.bigmodel.cn/api/paas/v4/models".to_string(),
             AuthStyle::Bearer(key.clone()),
         ),
+        "opencode-zen" => (
+            "https://opencode.ai/zen/v1/models".to_string(),
+            AuthStyle::Bearer(key.clone()),
+        ),
+        "opencode-go" => (
+            "https://opencode.ai/zen/go/v1/models".to_string(),
+            AuthStyle::Bearer(key.clone()),
+        ),
         other => return Err(format!("model discovery not supported for '{}'", other)),
     };
 

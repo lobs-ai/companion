@@ -138,20 +138,29 @@ const PROVIDERS: ProviderDef[] = [
   {
     id: "opencode-zen",
     label: "OpenCode Zen",
-    keyLabel: "API Key",
-    keyPlaceholder: "...",
+    keyLabel: "OpenCode API Key",
+    keyPlaceholder: "sk-...",
     requiresKey: true,
-    description: "OpenCode Zen code models.",
-    models: [{ value: "zen", label: "Zen" }],
+    description: "Premium frontier models via opencode.ai/zen.",
+    models: [
+      { value: "claude-sonnet-4", label: "Claude Sonnet 4" },
+      { value: "gpt-5.1-codex", label: "GPT-5.1 Codex" },
+    ],
   },
   {
     id: "opencode-go",
     label: "OpenCode Go",
-    keyLabel: "API Key",
-    keyPlaceholder: "...",
+    keyLabel: "OpenCode API Key",
+    keyPlaceholder: "sk-...",
     requiresKey: true,
-    description: "OpenCode Go code models.",
-    models: [{ value: "go", label: "Go" }],
+    description: "Budget-friendly code models via opencode.ai/zen/go.",
+    models: [
+      { value: "kimi-k2.5", label: "Kimi K2.5" },
+      { value: "minimax-m2.7", label: "MiniMax M2.7" },
+      { value: "minimax-m2.5", label: "MiniMax M2.5" },
+      { value: "glm-5.1", label: "GLM 5.1" },
+      { value: "mimo-v2-pro", label: "MiMo v2 Pro" },
+    ],
   },
 ];
 
@@ -168,6 +177,8 @@ const SUPPORTS_DISCOVERY = new Set<ProviderId>([
   "kimi",
   "minimax",
   "z-ai",
+  "opencode-zen",
+  "opencode-go",
 ]);
 
 async function tauriInvoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
