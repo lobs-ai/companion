@@ -27,11 +27,11 @@
     "clean": "rm -rf dist dist-test"
   },
   "dependencies": {
-    "picomatch": "^4.0.2"
+    "picomatch": "^4.0.4"
   },
   "devDependencies": {
     "@types/node": "^20.19.39",
-    "@types/picomatch": "^3.0.1",
+    "@types/picomatch": "^3.0.2",
     "typescript": "^5.8.3"
   },
   "keywords": [
