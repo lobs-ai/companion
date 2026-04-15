@@ -1,97 +1,199 @@
-# MCP + External Integrations Design Spec
+# MCP + External Integrations — Design Spec
 
-**Date:** 2026-04-15
 **Status:** Draft
-**Scope:** Pluggable tool providers for the Lobs Companion agent runtime
+**Date:** 2026-04-15
+**Author:** rsymonds@umich.edu
+**Scope:** Pluggable tool providers for Lobs Companion. Claude-Code-style MCP
+server support with namespaced tools, living alongside built-in tools.
 
-## 1. Current tool-registry architecture
+Out of scope: approval/permission prompts (covered by spec #4) and any UI for
+managing MCP servers (settings screen is a follow-up).
 
-Verified from `packages/runner/src/tool-registry.ts` and `packages/tools/src/index.ts`:
+---
 
-- `tool-registry.ts` holds a module-level `Map<string, ToolEntry>` where `ToolEntry = { definition: ToolDefinition, execute: (params, cwd) => Promise<{output, isError?}> }`. It exposes `registerTool`, `getToolDefinitions`, `executeTool`. It is a passive fallback — the runner loop can also dispatch through an `AgentSpec.toolExecutor` seam.
-- `@agentic/tools` exports `ALL_TOOLS` (read, write, edit, exec, ls, grep, glob, find-files, code-search) as `{ definition, executor }` pairs plus a direct `executeTool(name, params, cwd)` that linearly scans `ALL_TOOLS`. Registration into the runner's registry is today an ad-hoc loop at boot.
-- Config loads through `packages/config/src/loader.ts`: `getConfigDir()` resolves `configDir` arg → `AGENT_CONFIG_DIR` → `~/.agent/config`. A generic `loadConfigFile<T>(filename)` reads JSON from that dir. (README mentions `~/.lobs-companion/` — in practice users set `AGENT_CONFIG_DIR` to that path.)
+## 1. Current state: `tool-registry.ts`
 
-Key gap: there is no abstraction for *where* a tool comes from. Built-ins are hardcoded. Adding MCP requires a provider layer.
+Today there are two parallel mechanisms:
+
+- **`packages/runner/src/tool-registry.ts`** — a tiny in-memory `Map<string,
+  ToolEntry>` with `registerTool`, `getToolDefinitions(names?)`, and
+  `executeTool(name, params, toolUseId, cwd)`. Errors are captured and
+  returned as `is_error: true` `ToolResult`s rather than thrown. Comment
+  notes that production `lobs-core` usage goes through `AgentSpec.toolExecutor`
+  instead, so this registry is the default fallback path.
+- **`packages/tools/src/index.ts`** — ships nine built-ins (`read`, `write`,
+  `edit`, `exec`, `ls`, `grep`, `glob`, `find-files`, `code-search`) as
+  `ToolEntry { definition, executor }` objects plus a flat `ALL_TOOLS` array
+  and a static `executeTool(name, params, cwd)` that throws on unknown name.
+
+Two divergent `ToolEntry` shapes exist (`execute` vs `executor`). Unifying
+them is a prerequisite for this design.
+
+The config package (`packages/config/src/loader.ts`) already exposes
+`getConfigDir()` which resolves `~/.lobs-companion/` and a generic
+`loadConfigFile(filename)` helper. MCP config reuses this.
 
 ## 2. MCP server lifecycle
 
-Follow the MCP spec (JSON-RPC 2.0 over stdio or SSE). Each configured server moves through:
+Each MCP server is a child process (or SSE client) owned by the runtime
+for the duration of a task session. Transports follow the MCP spec:
 
-1. **Spawn.** For `stdio` servers, `child_process.spawn(command, args, { env, stdio: ['pipe','pipe','pipe'] })`. For `sse` servers, open an HTTP connection to the URL. Each server owns one `MCPClient` instance that frames JSON-RPC messages (`Content-Length` headers on stdio, SSE events over HTTP).
-2. **Initialize handshake.** Send `initialize` with our `clientInfo` (`{name:"lobs-companion", version}`) and `capabilities:{tools:{}}`. Await server response with `serverInfo` + `capabilities`. Send `notifications/initialized`.
-3. **List tools.** Call `tools/list`; cache `{name, description, inputSchema}[]`. Transform each into our `ToolDefinition`. Re-list on `notifications/tools/list_changed`.
-4. **Call tool.** `tools/call` with `{name, arguments}`. Map returned `content` array (text/image blocks) into `{output, isError}`.
-5. **Shutdown.** On runner exit: `shutdown`, then `SIGTERM` (stdio) or close stream (sse); `SIGKILL` after a grace period.
+- **stdio** — spawn `command` with `args` and `env`; JSON-RPC over
+  stdin/stdout; stderr is captured into a ring buffer for diagnostics.
+- **sse** — open an HTTP `EventSource` to `url` with optional `headers`;
+  POST requests for `tools/call`.
 
-## 3. Config schema
+Lifecycle phases:
 
-`$AGENT_CONFIG_DIR/mcp.json`:
+1. **Spawn** — fork process or open SSE stream. Capture PID/handle.
+2. **Initialize** — send `initialize` JSON-RPC with our `clientInfo`
+   (`lobs-companion`, version) and `protocolVersion`. Wait up to
+   `handshakeTimeoutMs` (default 10 s) for response. On timeout, kill and
+   mark server `failed`.
+3. **List tools** — call `tools/list`. Cache tool schemas keyed by
+   `mcp__<server>__<tool>`. Re-list on `notifications/tools/list_changed`.
+4. **Call** — on each tool invocation, send `tools/call` with the de-prefixed
+   tool name. Apply per-call `callTimeoutMs` (default 60 s). Cancel via
+   JSON-RPC `$/cancelRequest` if the outer turn is cancelled.
+5. **Shutdown** — on runtime exit or config reload, send `shutdown`
+   notification, close stdio, then `SIGTERM` after `shutdownGraceMs`
+   (default 3 s), `SIGKILL` after grace.
 
-```json
+State machine: `idle → starting → ready → degraded → failed → stopped`.
+
+## 3. Config schema — `~/.lobs-companion/mcp.json`
+
+Loaded via `loadConfigFile("mcp.json")`. Shape:
+
+```jsonc
 {
+  "$schema": "https://lobs.dev/schemas/mcp.json",
   "servers": {
     "github": {
-      "enabled": true,
       "transport": "stdio",
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-github"],
       "env": { "GITHUB_TOKEN": "${env:GITHUB_TOKEN}" },
-      "startupTimeoutMs": 10000,
-      "callTimeoutMs": 60000
+      "enabled": true,
+      "handshakeTimeoutMs": 10000,
+      "callTimeoutMs": 60000,
+      "allowedTools": ["*"]
     },
     "linear": {
-      "enabled": false,
       "transport": "sse",
       "url": "https://mcp.linear.app/sse",
-      "headers": { "Authorization": "Bearer ${env:LINEAR_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${secret:linear_token}" },
+      "enabled": true
     }
   }
 }
 ```
 
-`${env:VAR}` interpolation at load time — secrets live in process env, not JSON. `enabled:false` skipped.
+`${env:FOO}` and `${secret:bar}` expand at load time from the process env
+and from `~/.lobs-companion/secrets/` respectively (matching the existing
+secrets dir conventions in `loader.ts`). Unknown placeholders make the
+server config invalid and the server is skipped with a warning.
 
-## 4. Tool namespacing
+## 4. Namespacing — `mcp__<server>__<tool>`
 
-Every MCP tool is registered as `mcp__<server>__<tool>`. Prefix is applied in the provider adapter; stripped before forwarding `tools/call`. Built-ins keep bare names. Cross-server collisions impossible by construction; a built-in named `mcp__*` disallowed via startup assert.
+All MCP-provided tools are exposed to the model with name
+`mcp__<server>__<tool>`, mirroring Claude Code. Rules:
 
-## 5. Runtime: `ToolProvider` abstraction
+- `<server>` is the key in `servers`, lowercased, non-alphanumerics
+  mapped to `_`.
+- `<tool>` is the server-reported name verbatim, with the same mapping.
+- Built-in tools keep their bare names (`read`, `exec`, …). The `mcp__`
+  prefix is a reserved namespace — registering a built-in with that prefix
+  is a startup error.
+- On collision (two servers, same tool name) the namespace guarantees
+  disambiguation. Within a single server, if the server itself reports
+  duplicate names we suffix with `__<n>` and log a warning.
 
-New interface in `packages/runner/src/tool-providers/`:
+## 5. `ToolProvider` abstraction
+
+Unify the existing split into a single interface:
 
 ```ts
 interface ToolProvider {
-  readonly id: string;                  // "builtin" | "mcp:github" | ...
-  list(): Promise<ToolEntry[]>;
-  health(): ProviderHealth;             // ready | starting | failed | disabled
-  shutdown(): Promise<void>;
+  readonly id: string;           // "builtin" | "mcp:<server>"
+  list(): Promise<ToolEntry[]>;  // { definition, execute }
+  execute(
+    name: string,
+    params: Record<string, unknown>,
+    ctx: { cwd: string; toolUseId: string; signal: AbortSignal },
+  ): Promise<{ output: string; isError?: boolean }>;
+  dispose(): Promise<void>;
 }
 ```
 
 Two implementations:
 
-- `BuiltinToolProvider` wraps `ALL_TOOLS`.
-- `MCPToolProvider` wraps an `MCPClient`, produces `ToolEntry`s whose `execute` calls `tools/call` with a per-call timeout.
+- **`BuiltinProvider`** — wraps `ALL_TOOLS` from `@agentic/tools`. `list()`
+  returns them as-is. `execute` delegates to the existing executor.
+- **`McpProvider`** — one per configured server. `list()` returns the
+  namespaced entries from `tools/list`. `execute` strips the
+  `mcp__<server>__` prefix and forwards as `tools/call`.
 
-A `ToolRegistryBuilder` takes `ToolProvider[]`, awaits `list()` on each with a per-provider startup budget, merges into the `Map`. Hot path (`getToolDefinitions`/`executeTool`) unchanged; only registration rerouted.
+`tool-registry.ts` becomes an **aggregator**: it holds an ordered list of
+providers, merges their `list()` output into the flat map, and routes
+`executeTool(name, …)` to the owning provider by prefix. The AbortSignal
+threads through so turn cancellation propagates into MCP RPCs. Built-in
+`registerTool()` stays for tests/ad-hoc use but is implemented as a
+synthetic in-memory provider.
 
 ## 6. Failure modes
 
-- **Startup crash.** `list()` rejects → mark `failed`, proceed without it. Agent runs with remaining tools. Supervisor retries with exp backoff (1s base, 60s cap, 5 max).
-- **Slow handshake.** `startupTimeoutMs` default 10s. Builder runs providers in parallel with `Promise.allSettled`.
-- **Call timeout / hang.** `AbortSignal.timeout(callTimeoutMs)` default 60s. Send JSON-RPC `$/cancelRequest`, return error result, record a strike. After N strikes, mark unhealthy.
-- **Mid-session crash.** Stdio `exit` → mark down, return errors for its tools, schedule restart.
+| Failure | Behavior |
+|---|---|
+| Command not found on spawn | Server marked `failed`. Its tools absent from `list()`. Runtime continues. |
+| Handshake exceeds `handshakeTimeoutMs` | Kill child. `failed`. Surfaced in session transcript as a system event. |
+| Crash mid-session | Provider emits `providerLost`. In-flight calls reject with `is_error: "mcp server crashed"`. Auto-restart once per session with exponential backoff (1 s, 5 s, 30 s) before giving up. |
+| Call timeout | Cancel request, return `is_error: "timed out after Nms"`. Server stays up. |
+| Slow handshake but eventually responds | If response arrives after the window, ignore and keep `failed` — we already told the model the tools don't exist. Next session picks it up. |
+| `tools/list_changed` during a turn | Apply at next turn boundary, not mid-turn, to avoid schema churn inside the model's view. |
+| Malformed tool schema | Skip that tool; log once. Other tools from the server remain usable. |
 
-Nothing about MCP throws into the agent loop — all failures become `{is_error: true}` tool results.
+All failures are non-fatal to the agent loop; the core invariant is that
+an unavailable provider never takes down the built-in tools.
 
-## 7. Beyond MCP: native integrations
+## 7. Beyond MCP — GitHub, Linear, etc.
 
-**Recommendation: MCP-first, with a first-party escape hatch.** Default to MCP for any integration with a reasonable server. Reach for a first-party `ToolProvider` only when (a) no MCP server exists, (b) we need tight sharing with existing config/identity, or (c) per-call latency matters enough that child-process JSON-RPC is a real cost. The abstraction is identical either way; the decision is reversible.
+Two plausible paths for the integrations users actually want (GitHub,
+Linear, Slack, Gmail):
 
-## 8. Out of scope
+- **(A) MCP-only** — rely on upstream/community MCP servers. Zero
+  bespoke code, standardized. Cost: process-per-integration, auth/refresh
+  handled per server, quality varies, latency of an extra JSON-RPC hop.
+- **(B) First-party providers** — implement `ToolProvider` directly in
+  `packages/tools/*` using native SDKs. Better auth integration with our
+  secrets dir, faster, testable, no child process.
 
-- Approvals / permission prompts (spec #4).
-- UI for managing servers — install, enable/disable, live logs. Future sub-spec.
-- Resource/prompt MCP primitives (only `tools/*` in v1).
-- OAuth flows for SSE (token-from-env only in v1).
+**Recommendation: MCP-first, first-party only where it pays rent.**
+Ship MCP as the primary extensibility surface so users can plug in any
+server without a companion release. Additionally maintain first-party
+providers for the two integrations where tight coupling matters:
+
+1. **GitHub** — already used for core workflows (PR review, commits). A
+   first-party provider can share the git credential helper and avoid
+   double-auth. Keep the MCP server as a fallback/power-user option.
+2. **Linear** — if/when task sync becomes a product feature (not just a
+   tool call), it needs to live in the runtime anyway.
+
+Everything else (Slack, Gmail, Calendar, Notion, Jira, Figma, …) stays
+MCP-only. This keeps the companion binary small and makes the long tail
+the user's problem to configure, not ours to maintain.
+
+## 8. Migration sketch
+
+1. Unify `ToolEntry` shapes (`execute`/`executor`) in `@agentic/tools` and
+   `@agentic/runner`.
+2. Introduce `ToolProvider` interface + `BuiltinProvider` wrapping
+   `ALL_TOOLS`. No behavior change.
+3. Add `McpProvider` + stdio transport. Land behind a config flag.
+4. Add SSE transport.
+5. Wire `mcp.json` loader into runtime bootstrap; providers live for the
+   runtime's lifetime and are torn down on shutdown.
+6. First-party GitHub provider (separate spec).
+
+UI for enabling/disabling servers and surfacing handshake errors is a
+follow-up and explicitly out of scope here.
