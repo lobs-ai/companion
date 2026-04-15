@@ -39,6 +39,37 @@ export async function bootstrapBridge(): Promise<void> {
       useAppStore.getState().applyTaskApproval(taskId, approval as unknown as Approval),
     onTaskArtifact: ({ taskId, artifact }) =>
       useAppStore.getState().applyTaskArtifact(taskId, artifact as unknown as Artifact),
+    onTaskToolCall: (p) =>
+      useAppStore.getState().applyTaskToolCall(p.taskId, {
+        toolCallId: p.toolCallId,
+        stepId: p.stepId,
+        name: p.name,
+        input: p.input,
+        status: p.status,
+      }),
+    onTaskToolProgress: (p) =>
+      useAppStore.getState().applyTaskToolProgress(p.taskId, {
+        toolCallId: p.toolCallId,
+        chunk: p.chunk,
+        stream: p.stream,
+        seq: p.seq,
+      }),
+    onTaskToolResult: (p) =>
+      useAppStore.getState().applyTaskToolResult(p.taskId, {
+        toolCallId: p.toolCallId,
+        status: p.status,
+        output: p.output,
+        outputTruncated: p.outputTruncated,
+        isError: p.isError,
+        durationMs: p.durationMs,
+      }),
+    onTaskToolError: (p) =>
+      useAppStore.getState().applyTaskToolError(p.taskId, {
+        toolCallId: p.toolCallId,
+        code: p.code,
+        message: p.message,
+        retryable: p.retryable,
+      }),
     onProjectUpserted: ({ project }) =>
       useAppStore.getState().upsertProject(project as unknown as Project),
     onRoutineUpserted: ({ routine }) =>

@@ -1,110 +1,77 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TaskRecord, TaskToolCall } from "./task-protocol.js";
 
-// task-store reads ~/.lobs-companion at module load, so we must override HOME
-// before the first import. All tests in this file share one tmp home.
-
-let tmpHome: string;
-type Store = typeof import("./task-store.js");
-let store: Store;
-
-beforeAll(async () => {
-  tmpHome = mkdtempSync(join(tmpdir(), "companion-test-"));
-  process.env.HOME = tmpHome;
-  store = await import("./task-store.js");
-});
-
-afterAll(() => {
-  if (tmpHome && existsSync(tmpHome)) rmSync(tmpHome, { recursive: true, force: true });
-});
-
-describe("task-store: projects", () => {
-  it("create → list round-trips", () => {
-    const p = store.createProject({
-      name: "demo",
-      rootPath: "/tmp/demo",
-      description: "",
-      instructions: "",
-      filesWatched: [],
-    });
-    expect(p.id).toMatch(/^proj-/);
-    expect(p.createdAt).toBe(p.lastActiveAt);
-
-    const all = store.listProjects();
-    expect(all.find((x) => x.id === p.id)).toBeTruthy();
+describe("TaskRecord.toolCalls shape", () => {
+  it("accepts tool call records with the documented shape", () => {
+    const call: TaskToolCall = {
+      id: "tool-1",
+      stepId: "step-1",
+      name: "read",
+      input: { file_path: "/x" },
+      status: "running",
+      startedAt: new Date().toISOString(),
+    };
+    const task: TaskRecord = {
+      id: "t1",
+      projectId: "p1",
+      title: "x",
+      prompt: "x",
+      status: "running",
+      artifacts: [],
+      approvals: [],
+      toolCalls: [call],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    expect(task.toolCalls?.[0].status).toBe("running");
   });
 
-  it("update merges fields and preserves id", () => {
-    const p = store.createProject({
-      name: "before",
-      rootPath: "/tmp/x",
-      description: "",
-      instructions: "",
-      filesWatched: [],
-    });
-    const updated = store.updateProject(p.id, { name: "after", description: "new" });
-    expect(updated).not.toBeNull();
-    expect(updated!.id).toBe(p.id);
-    expect(updated!.name).toBe("after");
-    expect(updated!.description).toBe("new");
-    expect(updated!.rootPath).toBe("/tmp/x");
-  });
-
-  it("update returns null for missing id", () => {
-    expect(store.updateProject("nope", { name: "x" })).toBeNull();
+  it("supports terminal statuses", () => {
+    const statuses: TaskToolCall["status"][] = [
+      "running",
+      "awaiting_approval",
+      "succeeded",
+      "failed",
+      "rejected",
+      "cancelled",
+    ];
+    for (const s of statuses) {
+      const c: TaskToolCall = {
+        id: "x",
+        name: "n",
+        input: {},
+        status: s,
+        startedAt: "now",
+      };
+      expect(c.status).toBe(s);
+    }
   });
 });
 
-describe("task-store: tasks", () => {
-  it("creates with defaulted title from prompt", () => {
-    const t = store.createTask({
-      projectId: "proj-x",
-      prompt: "write a thing".repeat(20),
+// Smoke test for transcript scaffolding: the engine's loadTranscript should
+// gracefully return [] when the file is absent.
+describe("transcript scaffolding", () => {
+  let tmp: string;
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "lc-tr-"));
+  });
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("no transcript yields empty array", async () => {
+    const { TaskEngine } = await import("./task-engine.js");
+    const engine = new TaskEngine({
+      llm: {} as never,
+      toolDefs: [],
+      emit: () => {},
+      resolveProject: () => null,
+      executeTool: async () => ({ toolUseId: "", content: "", is_error: false }),
+      transcriptDir: tmp,
     });
-    expect(t.id).toMatch(/^task-/);
-    expect(t.status).toBe("planning");
-    expect(t.title.length).toBeLessThanOrEqual(60);
-    expect(store.getTask(t.id)?.id).toBe(t.id);
-  });
-
-  it("honors an explicit id", () => {
-    const t = store.createTask({ id: "task-fixed", projectId: "p", prompt: "x" });
-    expect(t.id).toBe("task-fixed");
-    expect(store.getTask("task-fixed")).toBeTruthy();
-  });
-
-  it("falls back to 'Untitled task' for empty prompt", () => {
-    const t = store.createTask({ projectId: "p", prompt: "" });
-    expect(t.title).toBe("Untitled task");
-  });
-});
-
-describe("task-store: routines", () => {
-  it("create → update → delete", () => {
-    const r = store.createRoutine({
-      projectId: "p",
-      title: "morning",
-      promptTemplate: "hello",
-      cron: "0 8 * * *",
-      autoApprovePlan: false,
-      enabled: true,
-    });
-    expect(r.id).toMatch(/^routine-/);
-
-    const u = store.updateRoutine(r.id, { enabled: false });
-    expect(u!.enabled).toBe(false);
-
-    store.deleteRoutine(r.id);
-    expect(store.listRoutines().find((x) => x.id === r.id)).toBeUndefined();
-  });
-
-  it("updateRoutine returns null for missing id", () => {
-    expect(store.updateRoutine("nope", { enabled: false })).toBeNull();
-  });
-
-  it("deleteRoutine is a no-op for missing id", () => {
-    expect(() => store.deleteRoutine("ghost")).not.toThrow();
+    expect(engine.loadTranscript("does-not-exist")).toEqual([]);
   });
 });

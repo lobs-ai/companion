@@ -24,10 +24,24 @@ export interface ToolCall {
   id: string;
   name: string;
   input: Record<string, unknown>;
-  status: "pending" | "running" | "done" | "failed" | "awaiting_approval";
+  status:
+    | "pending"
+    | "running"
+    | "done"
+    | "failed"
+    | "awaiting_approval"
+    | "succeeded"
+    | "rejected"
+    | "cancelled";
   output?: string;
+  outputTruncated?: boolean;
+  isError?: boolean;
   durationMs?: number;
   requiresConfirmation?: boolean;
+  stepId?: string;
+  /** Streaming progress chunks in arrival order. */
+  progress?: Array<{ chunk: string; stream: "stdout" | "stderr" | "info"; seq: number }>;
+  error?: { code: string; message: string; retryable: boolean };
 }
 
 export interface PlanStep {

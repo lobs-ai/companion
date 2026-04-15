@@ -15,8 +15,14 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { homedir } from "node:os";
 import type {
   LLMClient,
   LLMMessage,
@@ -24,11 +30,7 @@ import type {
   ContentBlock,
   ToolUseBlock,
 } from "@agentic/llm";
-import {
-  ALL_TOOLS,
-  executeTool as executeToolByName,
-  type ToolExecutorResult,
-} from "@agentic/tools";
+import { ALL_TOOLS } from "@agentic/tools";
 import type {
   Approval,
   Plan,
@@ -37,9 +39,41 @@ import type {
   RuntimeToFrontendMessage,
   TaskArtifact,
   TaskRecord,
+  TaskToolCall,
 } from "./task-protocol.js";
 import { saveTask, getTask } from "./task-store.js";
 import { classifyToolCall } from "./bridge-protocol.js";
+
+/** Options accepted by the injected tool executor. */
+export interface EngineToolExecuteOptions {
+  signal?: AbortSignal;
+  onProgress?: (chunk: string, stream?: "stdout" | "stderr" | "info") => void;
+}
+
+/** Side effects reported by a tool — used to synthesize artifacts. */
+export interface EngineToolSideEffects {
+  newCwd?: string;
+  filesWritten?: string[];
+  filesEdited?: string[];
+  filesDeleted?: string[];
+}
+
+/** Result from the injected tool executor. */
+export interface EngineToolResult {
+  toolUseId: string;
+  content: string | Array<{ type: string; text?: string }>;
+  is_error?: boolean;
+  sideEffects?: EngineToolSideEffects;
+}
+
+/** Injected tool executor signature (matches @agentic/runner's executeTool). */
+export type EngineToolExecutor = (
+  toolName: string,
+  params: Record<string, unknown>,
+  toolUseId: string,
+  cwd: string,
+  options?: EngineToolExecuteOptions,
+) => Promise<EngineToolResult>;
 
 type Emit = (msg: RuntimeToFrontendMessage) => void;
 
@@ -48,6 +82,17 @@ interface EngineDeps {
   toolDefs: ToolDefinition[];
   emit: Emit;
   resolveProject: (projectId: string) => ProjectRecord | null;
+  /**
+   * Tool executor injected by the daemon; typically wraps
+   * @agentic/runner's `executeTool` so the registry is the single source
+   * of truth for tool dispatch.
+   */
+  executeTool: EngineToolExecutor;
+  /**
+   * Directory for per-task transcripts. Defaults to
+   * `~/.lobs-companion/tasks`. Each task gets `{id}/transcript.jsonl`.
+   */
+  transcriptDir?: string;
 }
 
 interface Waiter<T> {
@@ -66,6 +111,8 @@ interface RunningTask {
   steerQueue: string[];
   cancelled: boolean;
   paused: boolean;
+  /** Per-tool AbortController so individual tool runs can be cancelled. */
+  toolAborts: Map<string, AbortController>;
 }
 
 const PLAN_SYSTEM_PROMPT = `You are planning a task for a local developer.
@@ -104,6 +151,7 @@ export class TaskEngine {
       steerQueue: [],
       cancelled: false,
       paused: false,
+      toolAborts: new Map(),
     };
     this.running.set(task.id, state);
 
@@ -369,11 +417,27 @@ export class TaskEngine {
         step.toolCallIds.push(toolUseId);
 
         const classification = classifyToolCall(name, input);
+        const startedAtDate = new Date();
+        const startedAt = startedAtDate.toISOString();
+
+        // Seed toolCalls record.
+        const toolCallRecord: TaskToolCall = {
+          id: toolUseId,
+          stepId: step.id,
+          name,
+          input,
+          status: classification.requiresConfirmation ? "awaiting_approval" : "running",
+          startedAt,
+        };
+        this.upsertToolCall(state.task, toolCallRecord);
+        this.appendTranscript(state.task.id, { type: "tool_call", toolCall: toolCallRecord });
+
         this.deps.emit({
           type: "task_tool_call",
           params: {
             taskId: state.task.id,
             toolCallId: toolUseId,
+            stepId: step.id,
             name,
             input,
             status: classification.requiresConfirmation ? "awaiting_approval" : "running",
@@ -413,6 +477,31 @@ export class TaskEngine {
           });
 
           if (!approved) {
+            const endedAt = new Date().toISOString();
+            const durationMs = Date.now() - startedAtDate.getTime();
+            toolCallRecord.status = "rejected";
+            toolCallRecord.endedAt = endedAt;
+            toolCallRecord.durationMs = durationMs;
+            toolCallRecord.output = "User rejected this tool call.";
+            toolCallRecord.isError = true;
+            this.upsertToolCall(state.task, toolCallRecord);
+            this.deps.emit({
+              type: "task_tool_result",
+              params: {
+                taskId: state.task.id,
+                toolCallId: toolUseId,
+                status: "rejected",
+                output: toolCallRecord.output,
+                outputTruncated: false,
+                isError: true,
+                durationMs,
+              },
+            });
+            this.appendTranscript(state.task.id, {
+              type: "tool_result",
+              toolCallId: toolUseId,
+              status: "rejected",
+            });
             toolResultBlocks.push({
               type: "tool_result",
               tool_use_id: toolUseId,
@@ -421,57 +510,158 @@ export class TaskEngine {
             });
             continue;
           }
+
+          // Approved — emit status transition to running.
+          toolCallRecord.status = "running";
+          this.upsertToolCall(state.task, toolCallRecord);
+          this.deps.emit({
+            type: "task_tool_call",
+            params: {
+              taskId: state.task.id,
+              toolCallId: toolUseId,
+              stepId: step.id,
+              name,
+              input,
+              status: "running",
+            },
+          });
         }
 
+        const abortController = new AbortController();
+        state.toolAborts.set(toolUseId, abortController);
+        let seq = 0;
         try {
-          const result = await executeToolByName(name, input, state.cwd);
-          const normalized = normalizeResult(result);
+          const result = await this.deps.executeTool(
+            name,
+            input,
+            toolUseId,
+            state.cwd,
+            {
+              signal: abortController.signal,
+              onProgress: (chunk, stream = "stdout") => {
+                this.deps.emit({
+                  type: "task_tool_progress",
+                  params: {
+                    taskId: state.task.id,
+                    toolCallId: toolUseId,
+                    chunk,
+                    stream,
+                    seq: seq++,
+                  },
+                });
+              },
+            },
+          );
+
+          const rawOutput = typeof result.content === "string"
+            ? result.content
+            : result.content
+                .map((c) => (typeof c.text === "string" ? c.text : ""))
+                .join("");
+          const MAX_OUTPUT = 64 * 1024;
+          const outputTruncated = rawOutput.length > MAX_OUTPUT;
+          const output = outputTruncated ? rawOutput.slice(0, MAX_OUTPUT) : rawOutput;
+          const isError = result.is_error ?? false;
+          const endedAt = new Date().toISOString();
+          const durationMs = Date.now() - startedAtDate.getTime();
+          const cancelled = abortController.signal.aborted;
+          const status: TaskToolCall["status"] = cancelled
+            ? "cancelled"
+            : isError
+            ? "failed"
+            : "succeeded";
+
+          toolCallRecord.status = status;
+          toolCallRecord.output = output;
+          toolCallRecord.outputTruncated = outputTruncated;
+          toolCallRecord.isError = isError;
+          toolCallRecord.endedAt = endedAt;
+          toolCallRecord.durationMs = durationMs;
+          this.upsertToolCall(state.task, toolCallRecord);
+
           this.emitActivity(
             state.task.id,
             "tool_call",
             `${name}`,
-            truncate(normalized.output, 400),
+            truncate(output, 400),
             step.id,
             toolUseId,
           );
 
-          // If it's a write/edit, capture an artifact + file_edit activity.
-          if (name === "write" || name === "edit") {
-            const path = String(input.file_path ?? input.path ?? "");
-            if (path) {
-              const artifact: TaskArtifact = {
-                id: `art-${randomUUID().slice(0, 8)}`,
-                kind: name === "edit" ? "diff" : "file",
-                name: path.split("/").pop() ?? path,
-                path,
-                preview: truncate(readMaybe(state.cwd, path) ?? normalized.output, 400),
-                createdAt: new Date().toISOString(),
-              };
-              state.task.artifacts.push(artifact);
-              this.deps.emit({
-                type: "task_artifact",
-                params: { taskId: state.task.id, artifact },
-              });
-              this.emitActivity(
-                state.task.id,
-                "file_edit",
-                `Edited ${artifact.name}`,
-                artifact.preview,
-                step.id,
-                toolUseId,
-                artifact.id,
-              );
+          this.deps.emit({
+            type: "task_tool_result",
+            params: {
+              taskId: state.task.id,
+              toolCallId: toolUseId,
+              status,
+              output,
+              outputTruncated,
+              isError,
+              durationMs,
+            },
+          });
+          this.appendTranscript(state.task.id, {
+            type: "tool_result",
+            toolCallId: toolUseId,
+            status,
+            output,
+            outputTruncated,
+            isError,
+            durationMs,
+          });
+
+          // Synthesize artifacts from ToolSideEffects rather than name heuristic.
+          const effects = result.sideEffects;
+          if (effects) {
+            const written = effects.filesWritten ?? [];
+            const edited = effects.filesEdited ?? [];
+            for (const path of written) {
+              this.emitFileArtifact(state, step, toolUseId, path, "file", output);
+            }
+            for (const path of edited) {
+              this.emitFileArtifact(state, step, toolUseId, path, "diff", output);
             }
           }
 
           toolResultBlocks.push({
             type: "tool_result",
             tool_use_id: toolUseId,
-            content: normalized.output,
-            is_error: normalized.isError,
+            content: output,
+            is_error: isError,
           });
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
+          const endedAt = new Date().toISOString();
+          const durationMs = Date.now() - startedAtDate.getTime();
+          toolCallRecord.status = "failed";
+          toolCallRecord.output = `Error: ${msg}`;
+          toolCallRecord.isError = true;
+          toolCallRecord.endedAt = endedAt;
+          toolCallRecord.durationMs = durationMs;
+          this.upsertToolCall(state.task, toolCallRecord);
+
+          this.deps.emit({
+            type: "task_tool_result",
+            params: {
+              taskId: state.task.id,
+              toolCallId: toolUseId,
+              status: "failed",
+              output: `Error: ${msg}`,
+              outputTruncated: false,
+              isError: true,
+              durationMs,
+            },
+          });
+          this.deps.emit({
+            type: "task_tool_error",
+            params: {
+              taskId: state.task.id,
+              toolCallId: toolUseId,
+              code: "tool_exception",
+              message: msg,
+              retryable: false,
+            },
+          });
           toolResultBlocks.push({
             type: "tool_result",
             tool_use_id: toolUseId,
@@ -479,6 +669,14 @@ export class TaskEngine {
             is_error: true,
           });
           this.emitActivity(state.task.id, "error", `${name} failed`, msg, step.id, toolUseId);
+          this.appendTranscript(state.task.id, {
+            type: "tool_result",
+            toolCallId: toolUseId,
+            status: "failed",
+            output: `Error: ${msg}`,
+          });
+        } finally {
+          state.toolAborts.delete(toolUseId);
         }
       }
 
@@ -486,6 +684,97 @@ export class TaskEngine {
         role: "user",
         content: [...toolResultBlocks, { type: "text", text: "Continue or signal completion." }],
       });
+    }
+  }
+
+  /** Cancel a single tool call's underlying executor via AbortController. */
+  cancelToolCall(taskId: string, toolCallId: string): void {
+    const state = this.running.get(taskId);
+    if (!state) return;
+    const ctrl = state.toolAborts.get(toolCallId);
+    if (!ctrl) return;
+    ctrl.abort();
+  }
+
+  private upsertToolCall(task: TaskRecord, call: TaskToolCall): void {
+    if (!task.toolCalls) task.toolCalls = [];
+    const idx = task.toolCalls.findIndex((c) => c.id === call.id);
+    if (idx === -1) task.toolCalls.push({ ...call });
+    else task.toolCalls[idx] = { ...call };
+    task.updatedAt = new Date().toISOString();
+    saveTask(task);
+  }
+
+  private emitFileArtifact(
+    state: RunningTask,
+    step: PlanStep,
+    toolUseId: string,
+    path: string,
+    kind: "file" | "diff",
+    fallbackPreview: string,
+  ): void {
+    const artifact: TaskArtifact = {
+      id: `art-${randomUUID().slice(0, 8)}`,
+      kind,
+      name: path.split("/").pop() ?? path,
+      path,
+      preview: truncate(readMaybe(state.cwd, path) ?? fallbackPreview, 400),
+      createdAt: new Date().toISOString(),
+    };
+    state.task.artifacts.push(artifact);
+    this.deps.emit({
+      type: "task_artifact",
+      params: { taskId: state.task.id, artifact },
+    });
+    this.emitActivity(
+      state.task.id,
+      "file_edit",
+      `${kind === "diff" ? "Edited" : "Wrote"} ${artifact.name}`,
+      artifact.preview,
+      step.id,
+      toolUseId,
+      artifact.id,
+    );
+  }
+
+  private appendTranscript(taskId: string, entry: Record<string, unknown>): void {
+    try {
+      const base = this.deps.transcriptDir ??
+        resolve(homedir(), ".lobs-companion", "tasks");
+      const dir = join(base, taskId);
+      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+      const line = JSON.stringify({ ...entry, timestamp: new Date().toISOString() }) + "\n";
+      appendFileSync(join(dir, "transcript.jsonl"), line);
+    } catch (err) {
+      // Transcript persistence is best-effort.
+      console.error("[task-engine] transcript append failed", err);
+    }
+  }
+
+  /**
+   * Read a task's transcript back from disk. Returns [] when no transcript exists.
+   * Useful for resuming after a crash.
+   */
+  loadTranscript(taskId: string): Array<Record<string, unknown>> {
+    try {
+      const base = this.deps.transcriptDir ??
+        resolve(homedir(), ".lobs-companion", "tasks");
+      const path = join(base, taskId, "transcript.jsonl");
+      if (!existsSync(path)) return [];
+      const text = readFileSync(path, "utf-8");
+      return text
+        .split("\n")
+        .filter((l) => l.trim().length > 0)
+        .map((l) => {
+          try {
+            return JSON.parse(l) as Record<string, unknown>;
+          } catch {
+            return null;
+          }
+        })
+        .filter((v): v is Record<string, unknown> => v !== null);
+    } catch {
+      return [];
     }
   }
 
@@ -557,11 +846,6 @@ function extractJSON(text: string): string {
   const last = text.lastIndexOf("}");
   if (first >= 0 && last > first) return text.slice(first, last + 1);
   return text;
-}
-
-function normalizeResult(r: ToolExecutorResult): { output: string; isError?: boolean } {
-  if (typeof r === "string") return { output: r };
-  return { output: r.result, isError: r.sideEffects ? undefined : false };
 }
 
 function truncate(s: string | undefined, n: number): string | undefined {

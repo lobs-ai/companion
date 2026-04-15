@@ -44,6 +44,35 @@ interface AppState {
   applyTaskActivity: (taskId: string, event: ActivityEvent) => void;
   applyTaskApproval: (taskId: string, approval: Approval) => void;
   applyTaskArtifact: (taskId: string, artifact: Artifact) => void;
+  applyTaskToolCall: (
+    taskId: string,
+    params: {
+      toolCallId: string;
+      stepId?: string;
+      name: string;
+      input: Record<string, unknown>;
+      status: "running" | "awaiting_approval";
+    },
+  ) => void;
+  applyTaskToolProgress: (
+    taskId: string,
+    params: { toolCallId: string; chunk: string; stream: "stdout" | "stderr" | "info"; seq: number },
+  ) => void;
+  applyTaskToolResult: (
+    taskId: string,
+    params: {
+      toolCallId: string;
+      status: "succeeded" | "failed" | "rejected" | "cancelled";
+      output: string;
+      outputTruncated: boolean;
+      isError: boolean;
+      durationMs: number;
+    },
+  ) => void;
+  applyTaskToolError: (
+    taskId: string,
+    params: { toolCallId: string; code: string; message: string; retryable: boolean },
+  ) => void;
 
   // Connection / model config (kept from old store)
   isConnected: boolean;
@@ -202,6 +231,91 @@ export const useAppStore = create<AppState>((set, get) => ({
       const t = s.tasks[taskId];
       if (!t) return s;
       return { tasks: { ...s.tasks, [taskId]: { ...t, artifacts: [...t.artifacts, artifact], updatedAt: nowISO() } } };
+    }),
+  applyTaskToolCall: (taskId, { toolCallId, stepId, name, input, status }) =>
+    set((s) => {
+      const t = s.tasks[taskId];
+      if (!t) return s;
+      const existing = t.toolCalls[toolCallId];
+      const tool: ToolCall = {
+        ...(existing ?? { id: toolCallId, input, name, status: "running" as const }),
+        id: toolCallId,
+        stepId,
+        name,
+        input,
+        status,
+      };
+      return {
+        tasks: {
+          ...s.tasks,
+          [taskId]: {
+            ...t,
+            toolCalls: { ...t.toolCalls, [toolCallId]: tool },
+            updatedAt: nowISO(),
+          },
+        },
+      };
+    }),
+  applyTaskToolProgress: (taskId, { toolCallId, chunk, stream, seq }) =>
+    set((s) => {
+      const t = s.tasks[taskId];
+      if (!t) return s;
+      const existing = t.toolCalls[toolCallId];
+      if (!existing) return s;
+      const progress = [...(existing.progress ?? []), { chunk, stream, seq }];
+      return {
+        tasks: {
+          ...s.tasks,
+          [taskId]: {
+            ...t,
+            toolCalls: { ...t.toolCalls, [toolCallId]: { ...existing, progress } },
+            updatedAt: nowISO(),
+          },
+        },
+      };
+    }),
+  applyTaskToolResult: (taskId, { toolCallId, status, output, outputTruncated, isError, durationMs }) =>
+    set((s) => {
+      const t = s.tasks[taskId];
+      if (!t) return s;
+      const existing = t.toolCalls[toolCallId];
+      if (!existing) return s;
+      const next: ToolCall = {
+        ...existing,
+        status,
+        output,
+        outputTruncated,
+        isError,
+        durationMs,
+      };
+      return {
+        tasks: {
+          ...s.tasks,
+          [taskId]: {
+            ...t,
+            toolCalls: { ...t.toolCalls, [toolCallId]: next },
+            updatedAt: nowISO(),
+          },
+        },
+      };
+    }),
+  applyTaskToolError: (taskId, { toolCallId, code, message, retryable }) =>
+    set((s) => {
+      const t = s.tasks[taskId];
+      if (!t) return s;
+      const existing = t.toolCalls[toolCallId];
+      if (!existing) return s;
+      const next: ToolCall = { ...existing, error: { code, message, retryable } };
+      return {
+        tasks: {
+          ...s.tasks,
+          [taskId]: {
+            ...t,
+            toolCalls: { ...t.toolCalls, [toolCallId]: next },
+            updatedAt: nowISO(),
+          },
+        },
+      };
     }),
 
   isConnected: true,

@@ -53,8 +53,13 @@ export {
   executeTool,
   setDefaultToolRegistry,
   getDefaultToolRegistry,
+  getToolEntry,
 } from "./tool-registry.js";
-export type { ToolEntry } from "./tool-registry.js";
+export type {
+  ToolEntry,
+  ToolExecuteOptions,
+  ToolExecuteSideEffects,
+} from "./tool-registry.js";
 
 // ── Tool providers (MCP + builtin) ───────────────────────────────────────────
 export {

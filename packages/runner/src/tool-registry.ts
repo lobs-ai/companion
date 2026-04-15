@@ -16,12 +16,29 @@ import type { ProviderToolEntry } from "./tool-providers/types.js";
 
 // ── Tool Entry ────────────────────────────────────────────────────────────────
 
+export interface ToolExecuteOptions {
+  signal?: AbortSignal;
+  onProgress?: (chunk: string, stream?: "stdout" | "stderr" | "info") => void;
+}
+
+export interface ToolExecuteSideEffects {
+  newCwd?: string;
+  filesWritten?: string[];
+  filesDeleted?: string[];
+  filesEdited?: string[];
+}
+
 export interface ToolEntry {
   definition: ToolDefinition;
   execute: (
     params: Record<string, unknown>,
     cwd: string,
-  ) => Promise<{ output: string; isError?: boolean }>;
+    options?: ToolExecuteOptions,
+  ) => Promise<{
+    output: string;
+    isError?: boolean;
+    sideEffects?: ToolExecuteSideEffects;
+  }>;
 }
 
 // ── Default shared registry ──────────────────────────────────────────────────
@@ -75,11 +92,31 @@ export async function executeTool(
   params: Record<string, unknown>,
   toolUseId: string,
   cwd: string,
-): Promise<ToolResult> {
-  const result = await getDefault().execute(name, params, { cwd, toolUseId });
+  options?: ToolExecuteOptions,
+): Promise<ToolResult & { sideEffects?: ToolExecuteSideEffects }> {
+  const result = await getDefault().execute(name, params, {
+    cwd,
+    toolUseId,
+    signal: options?.signal,
+  });
   return {
     toolUseId,
     content: result.output,
     is_error: result.isError ?? false,
+  };
+}
+
+/** Internal accessor for tests and adapters. */
+export function getToolEntry(name: string): ToolEntry | undefined {
+  const reg = getDefault();
+  const defs = reg.definitions();
+  const def = defs.find((d) => d.name === name);
+  if (!def) return undefined;
+  return {
+    definition: def,
+    execute: async (params, cwd, opts) => {
+      const r = await reg.execute(name, params, { cwd, toolUseId: "", signal: opts?.signal });
+      return { output: r.output, isError: r.isError };
+    },
   };
 }

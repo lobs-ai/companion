@@ -17,7 +17,14 @@ import {
   type LLMClient,
   type ToolDefinition,
 } from "@agentic/llm";
-import { getToolDefinitions, registerTool, resetHookRegistry } from "@agentic/runner";
+import {
+  executeTool as runnerExecuteTool,
+  getToolDefinitions,
+  registerTool,
+  resetHookRegistry,
+  type ToolExecuteOptions,
+  type ToolExecuteSideEffects,
+} from "@agentic/runner";
 import { ALL_TOOLS } from "@agentic/tools";
 import { loadKeyConfig } from "@agentic/config";
 import type {
@@ -81,9 +88,17 @@ class TaskDaemon {
 
     resetHookRegistry();
     for (const tool of ALL_TOOLS) {
-      registerTool(tool.definition.name, {
+      const name = tool.definition.name;
+      registerTool(name, {
         definition: tool.definition as unknown as ToolDefinition,
-        execute: tool.execute,
+        execute: async (params, cwd, options) => {
+          if (options?.signal?.aborted) {
+            return { output: "Aborted", isError: true };
+          }
+          const r = await tool.execute(params, cwd);
+          const sideEffects = synthesizeSideEffects(name, params, undefined);
+          return { output: r.output, isError: r.isError, sideEffects };
+        },
       });
     }
     const toolDefs = getToolDefinitions([
@@ -95,6 +110,7 @@ class TaskDaemon {
       "grep",
       "glob",
       "find_files",
+      "code_search",
     ]) as unknown as ToolDefinition[];
 
     this.engine = new TaskEngine({
@@ -102,6 +118,13 @@ class TaskDaemon {
       toolDefs,
       emit: (msg) => this.broadcast(msg),
       resolveProject: (id) => listProjects().find((p) => p.id === id) ?? null,
+      executeTool: (
+        toolName: string,
+        params: Record<string, unknown>,
+        toolUseId: string,
+        cwd: string,
+        options?: ToolExecuteOptions,
+      ) => runnerExecuteTool(toolName, params, toolUseId, cwd, options),
     });
 
     this.scheduler = new RoutineScheduler(async ({ routine }) => {
@@ -223,6 +246,10 @@ class TaskDaemon {
         this.engine.resume(msg.params.taskId);
         return;
       }
+      case "task_tool_cancel": {
+        this.engine.cancelToolCall(msg.params.taskId, msg.params.toolCallId);
+        return;
+      }
       case "project_create": {
         const project = createProject(msg.params.project);
         this.broadcast({ type: "project_upserted", params: { project } });
@@ -250,6 +277,36 @@ class TaskDaemon {
       }
     }
   }
+}
+
+export function synthesizeSideEffects(
+  name: string,
+  input: Record<string, unknown>,
+  existing?: ToolExecuteSideEffects,
+): ToolExecuteSideEffects | undefined {
+  const effects: ToolExecuteSideEffects = { ...(existing ?? {}) };
+  const path = typeof input.file_path === "string"
+    ? (input.file_path as string)
+    : typeof input.path === "string"
+    ? (input.path as string)
+    : typeof input.output_path === "string"
+    ? (input.output_path as string)
+    : undefined;
+
+  if (name === "write" && path) {
+    effects.filesWritten = [...(effects.filesWritten ?? []), path];
+  } else if (name === "edit" && path) {
+    effects.filesEdited = [...(effects.filesEdited ?? []), path];
+  } else if ((name === "delete" || name === "remove" || name === "rm") && path) {
+    effects.filesDeleted = [...(effects.filesDeleted ?? []), path];
+  }
+
+  const hasAny =
+    effects.newCwd ||
+    (effects.filesWritten?.length ?? 0) > 0 ||
+    (effects.filesEdited?.length ?? 0) > 0 ||
+    (effects.filesDeleted?.length ?? 0) > 0;
+  return hasAny ? effects : undefined;
 }
 
 export function pickModel(keys: ReturnType<typeof loadKeyConfig>, cfg: UserConfig): string {
