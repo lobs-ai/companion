@@ -5,6 +5,7 @@ import { ActivityStream } from "../components/task/ActivityStream";
 import { ChatThread } from "../components/task/ChatThread";
 import { ArtifactsSidebar } from "../components/task/ArtifactsSidebar";
 import { ArtifactViewer } from "../components/task/ArtifactViewer";
+import { DiffViewer } from "../components/task/DiffViewer";
 import { relativeTime } from "../lib/format";
 
 export function TaskView() {
@@ -103,6 +104,7 @@ export function TaskView() {
 
       {!artifactsCollapsed && <ArtifactsSidebar task={task} />}
       <ArtifactViewer />
+      <DiffViewer />
     </div>
   );
 }

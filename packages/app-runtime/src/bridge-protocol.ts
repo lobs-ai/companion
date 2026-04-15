@@ -61,7 +61,14 @@ export type NodeToSwiftMessage =
   | { type: "tool_output"; params: { requestId: string; toolUseId: string; output: string; isError?: boolean } }
   | { type: "status"; params: { status: "thinking" | "executing" | "cancelled" | "complete" | "error"; requestId?: string; message?: string } }
   | { type: "error"; params: { code: number; message: string } }
-  | { type: "session_state"; params: { sessionId: string; currentTurn: number; lastActivity: string } };
+  | { type: "session_state"; params: { sessionId: string; currentTurn: number; lastActivity: string } }
+  | { type: "tool_call_pending_approval"; params: { requestId?: string; toolUseId: string; path: string; kind: "write" | "edit" | "delete"; before: string | null; after: string | null; approvalId?: string } }
+  | { type: "tool_applied"; params: { toolUseId: string; path?: string; before?: string | null; after?: string | null } }
+  | { type: "tool_rejected"; params: { toolUseId: string; reason?: string } }
+  | { type: "tool_reverted"; params: { toolUseId: string } };
+
+export type SwiftToNodeFileEditMessage =
+  | { type: "task_revert_edit"; params: { taskId: string; editId: string } };
 
 export class BridgeProtocol extends EventEmitter {
   private requestId = 0;

@@ -115,6 +115,23 @@ export interface SteerMessage {
   incorporated?: boolean;
 }
 
+export type FileEditStatus = "pending" | "applied" | "rejected" | "reverted";
+export type FileEditKind = "write" | "edit" | "delete";
+
+export interface FileEdit {
+  id: string; // stable; equals toolUseId from runtime
+  taskId: string;
+  path: string;
+  kind: FileEditKind;
+  before: string | null;
+  after: string | null;
+  status: FileEditStatus;
+  approvalId?: string;
+  createdAt: string;
+  resolvedAt?: string;
+  error?: string;
+}
+
 export interface Task {
   id: string;
   projectId: string;
@@ -128,6 +145,8 @@ export interface Task {
   toolCalls: Record<string, ToolCall>;
   steer: SteerMessage[];
   chat?: ChatMessage[];
+  fileEdits?: Record<string, FileEdit>;
+  fileEditOrder?: string[];
   createdAt: string;
   updatedAt: string;
   // Optional origin (if created by a routine run).
@@ -170,6 +189,8 @@ export interface UIState {
   projectTab: "tasks" | "files" | "documents" | "instructions" | "routines" | "memory";
   activeArtifactId?: string;
   activeDocumentId?: string;
+  activeFileEditId?: string;
+  artifactsTab?: "artifacts" | "changes";
   showCommandPalette: boolean;
   showSettings: boolean;
   showAbout: boolean;

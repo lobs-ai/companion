@@ -12,6 +12,8 @@ import type {
   Approval,
   Document,
   ChatMessage,
+  FileEdit,
+  FileEditStatus,
 } from "../types";
 import { seedProjects, seedTasks, seedRoutines } from "./seed";
 import { bridge } from "../bridge";
@@ -86,6 +88,16 @@ interface AppState {
   resolveApproval: (taskId: string, approvalId: string, approved: boolean) => void;
   addSteer: (taskId: string, text: string) => void;
   requestToolApproval: (taskId: string, toolCall: ToolCall, summary: string, risk: Approval["risk"]) => void;
+
+  // File edits
+  upsertFileEdit: (edit: FileEdit) => void;
+  setFileEditStatus: (taskId: string, editId: string, status: FileEditStatus, error?: string) => void;
+  approveFileEdit: (taskId: string, editId: string) => void;
+  rejectFileEdit: (taskId: string, editId: string) => void;
+  approveAllFileEdits: (taskId: string) => void;
+  revertFileEdit: (taskId: string, editId: string) => void;
+  setActiveFileEdit: (id: string | undefined) => void;
+  setArtifactsTab: (tab: "artifacts" | "changes") => void;
 
   // Routines
   createRoutine: (r: Omit<Routine, "id" | "createdAt">) => Routine;
@@ -210,6 +222,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     showNewTaskModal: false,
     leftRailCollapsed: false,
     artifactsSidebarCollapsed: false,
+    artifactsTab: "artifacts",
   },
 
   openHome: () =>
@@ -591,6 +604,81 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
       };
     }),
+
+  upsertFileEdit: (edit) =>
+    set((s) => {
+      const t = s.tasks[edit.taskId];
+      if (!t) return s;
+      const fileEdits = { ...(t.fileEdits ?? {}), [edit.id]: { ...(t.fileEdits?.[edit.id] ?? {}), ...edit } };
+      const order = t.fileEditOrder ?? [];
+      const fileEditOrder = order.includes(edit.id) ? order : [...order, edit.id];
+      return {
+        tasks: {
+          ...s.tasks,
+          [edit.taskId]: { ...t, fileEdits, fileEditOrder, updatedAt: nowISO() },
+        },
+      };
+    }),
+
+  setFileEditStatus: (taskId, editId, status, error) =>
+    set((s) => {
+      const t = s.tasks[taskId];
+      const existing = t?.fileEdits?.[editId];
+      if (!t || !existing) return s;
+      const updated: FileEdit = {
+        ...existing,
+        status,
+        error,
+        resolvedAt: status === "pending" ? existing.resolvedAt : nowISO(),
+      };
+      return {
+        tasks: {
+          ...s.tasks,
+          [taskId]: {
+            ...t,
+            fileEdits: { ...t.fileEdits, [editId]: updated },
+            updatedAt: nowISO(),
+          },
+        },
+      };
+    }),
+
+  approveFileEdit: (taskId, editId) => {
+    const t = get().tasks[taskId];
+    const edit = t?.fileEdits?.[editId];
+    if (!edit) return;
+    if (edit.approvalId) {
+      get().resolveApproval(taskId, edit.approvalId, true);
+    }
+    get().setFileEditStatus(taskId, editId, "applied");
+  },
+
+  rejectFileEdit: (taskId, editId) => {
+    const t = get().tasks[taskId];
+    const edit = t?.fileEdits?.[editId];
+    if (!edit) return;
+    if (edit.approvalId) {
+      get().resolveApproval(taskId, edit.approvalId, false);
+    }
+    get().setFileEditStatus(taskId, editId, "rejected");
+  },
+
+  approveAllFileEdits: (taskId) => {
+    const t = get().tasks[taskId];
+    if (!t?.fileEdits) return;
+    for (const id of t.fileEditOrder ?? []) {
+      const e = t.fileEdits[id];
+      if (e?.status === "pending") get().approveFileEdit(taskId, id);
+    }
+  },
+
+  revertFileEdit: (taskId, editId) => {
+    if (get().bridgeConnected) void bridge.revertFileEdit(taskId, editId);
+    get().setFileEditStatus(taskId, editId, "reverted");
+  },
+
+  setActiveFileEdit: (id) => set((s) => ({ ui: { ...s.ui, activeFileEditId: id } })),
+  setArtifactsTab: (tab) => set((s) => ({ ui: { ...s.ui, artifactsTab: tab } })),
 
   createRoutine: (r) => {
     const routine: Routine = { ...r, id: uid(), createdAt: nowISO() };

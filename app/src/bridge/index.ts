@@ -40,7 +40,12 @@ export interface BridgeHandlers {
   onTaskActivity?: (p: { taskId: string; event: Record<string, unknown> }) => void;
   onTaskApproval?: (p: { taskId: string; approval: Record<string, unknown> }) => void;
   onTaskArtifact?: (p: { taskId: string; artifact: Record<string, unknown> }) => void;
-  onTaskToolCall?: (p: { taskId: string; toolCallId: string; name: string; input: Record<string, unknown>; status: string }) => void;
+  onTaskToolCall?: (p: { taskId: string; toolCallId: string; name: string; input: Record<string, unknown>; status: string; sideEffects?: { filesWritten?: string[]; filesPatched?: string[] } }) => void;
+  onTaskToolResult?: (p: { taskId: string; toolCallId: string; output?: string; isError?: boolean; sideEffects?: { filesWritten?: string[]; filesPatched?: string[] } }) => void;
+  onToolCallPendingApproval?: (p: { taskId: string; toolUseId: string; approvalId?: string; path: string; kind: "write" | "edit" | "delete"; before: string | null; after: string | null }) => void;
+  onToolApplied?: (p: { taskId: string; toolUseId: string; path?: string; before?: string | null; after?: string | null }) => void;
+  onToolRejected?: (p: { taskId: string; toolUseId: string; reason?: string }) => void;
+  onToolReverted?: (p: { taskId: string; toolUseId: string }) => void;
   onTaskFinished?: (p: { taskId: string; status: string }) => void;
   onProjectUpserted?: (p: { project: ProjectRecord }) => void;
   onRoutineUpserted?: (p: { routine: RoutineRecord }) => void;
@@ -68,6 +73,11 @@ export async function initBridge(handlers: BridgeHandlers): Promise<boolean> {
   await sub("task:task_approval", handlers.onTaskApproval);
   await sub("task:task_artifact", handlers.onTaskArtifact);
   await sub("task:task_tool_call", handlers.onTaskToolCall);
+  await sub("task:task_tool_result", handlers.onTaskToolResult);
+  await sub("task:tool_call_pending_approval", handlers.onToolCallPendingApproval);
+  await sub("task:tool_applied", handlers.onToolApplied);
+  await sub("task:tool_rejected", handlers.onToolRejected);
+  await sub("task:tool_reverted", handlers.onToolReverted);
   await sub("task:task_finished", handlers.onTaskFinished);
   await sub("task:project_upserted", handlers.onProjectUpserted);
   await sub("task:routine_upserted", handlers.onRoutineUpserted);
@@ -122,6 +132,9 @@ export const bridge = {
   updateRoutine: (id: string, updates: Partial<RoutineRecord>) =>
     send({ type: "routine_update", params: { id, updates } }),
   deleteRoutine: (id: string) => send({ type: "routine_delete", params: { id } }),
+
+  revertFileEdit: (taskId: string, editId: string) =>
+    send({ type: "task_revert_edit", params: { taskId, editId } }),
 };
 
 export function isBridgeReady(): boolean {
