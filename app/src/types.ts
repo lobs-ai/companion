@@ -176,6 +176,7 @@ export interface UIState {
   showRoutineEditor: boolean;
   routineEditorId?: string; // undefined = new routine
   showNewTaskModal: boolean;
+  showNewProjectModal: boolean;
   leftRailCollapsed: boolean;
   artifactsSidebarCollapsed: boolean;
 }

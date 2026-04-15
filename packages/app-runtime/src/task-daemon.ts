@@ -9,7 +9,7 @@
  */
 
 import { createServer, type Socket } from "node:net";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { homedir } from "node:os";
 import {
@@ -43,8 +43,27 @@ import { RoutineScheduler } from "./scheduler.js";
 
 const COMPANION_HOME = resolve(homedir(), ".lobs-companion");
 const RUN_DIR = join(COMPANION_HOME, "run");
+const CONFIG_PATH = join(COMPANION_HOME, "config.json");
 const SOCKET_PATH =
   process.env.COMPANION_TASK_SOCKET ?? join(RUN_DIR, "task.sock");
+
+interface UserConfig {
+  provider?: string;
+  model?: string;
+  temperature?: number;
+}
+
+export function loadUserConfig(path = CONFIG_PATH): UserConfig {
+  try {
+    if (!existsSync(path)) return {};
+    const raw = readFileSync(path, "utf8");
+    return JSON.parse(raw) as UserConfig;
+  } catch {
+    return {};
+  }
+}
+
+export type { UserConfig };
 
 class TaskDaemon {
   private server = createServer();
@@ -57,7 +76,7 @@ class TaskDaemon {
     if (!existsSync(RUN_DIR)) mkdirSync(RUN_DIR, { recursive: true });
 
     const keys = loadKeyConfig({ configDir: COMPANION_HOME, silent: true, injectEnv: true });
-    const model = pickModel(keys);
+    const model = pickModel(keys, loadUserConfig());
     this.llm = createResilientClient(model);
 
     resetHookRegistry();
@@ -164,6 +183,12 @@ class TaskDaemon {
       }
       case "task_start": {
         const { taskId, projectId, prompt, routineId } = msg.params;
+        // Re-read user config so provider/model changes in Settings take effect
+        // without a daemon restart.
+        const keys = loadKeyConfig({ configDir: COMPANION_HOME, silent: true, injectEnv: true });
+        const model = pickModel(keys, loadUserConfig());
+        this.llm = createResilientClient(model);
+        this.engine.setLLM(this.llm);
         const task = createTask({ id: taskId, projectId, prompt, routineId });
         this.broadcast({ type: "task_created", params: { task } });
         await this.engine.start(task);
@@ -230,7 +255,8 @@ class TaskDaemon {
   }
 }
 
-function pickModel(keys: ReturnType<typeof loadKeyConfig>): string {
+export function pickModel(keys: ReturnType<typeof loadKeyConfig>, cfg: UserConfig): string {
+  if (cfg.provider && cfg.model) return `${cfg.provider}/${cfg.model}`;
   if (keys.anthropic?.keys[0]?.key) return "anthropic/claude-sonnet-4-20250514";
   if (keys.openai?.keys[0]?.key) return "openai/gpt-4o";
   return "anthropic/claude-sonnet-4-20250514";

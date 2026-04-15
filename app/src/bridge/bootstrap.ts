@@ -1,5 +1,5 @@
 import { initBridge } from "./index";
-import { useAppStore } from "../store/appStore";
+import { useAppStore, loadDemoSeed } from "../store/appStore";
 import type {
   Plan,
   PlanStep,
@@ -49,6 +49,11 @@ export async function bootstrapBridge(): Promise<void> {
       useAppStore.getState().applyTaskStatus(taskId, status as Task["status"]),
   });
   store.setBridgeConnected(ok);
+  if (!ok) {
+    // No runtime available — populate the store with demo data so the UI
+    // still has something to show.
+    loadDemoSeed();
+  }
   // Silence lint about unused param in dev:
   void ({} as PlanStep);
 }

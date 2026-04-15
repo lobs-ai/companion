@@ -10,6 +10,7 @@ export function HomeView() {
   const tasks = useAppStore((s) => s.tasks);
   const routines = useAppStore((s) => s.routines);
   const setShowRoutineEditor = useAppStore((s) => s.setShowRoutineEditor);
+  const setShowNewProjectModal = useAppStore((s) => s.setShowNewProjectModal);
 
   const taskList = Object.values(tasks).sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
@@ -31,19 +32,16 @@ export function HomeView() {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden w-full flex justify-center">
-      <div className="w-full max-w-[960px] px-12 py-16 flex flex-col gap-16">
-        {/* Hero — centered block */}
-        <section className="flex flex-col items-center gap-6 pt-10 pb-6 text-center">
-          <div className="text-[11px] uppercase tracking-[0.22em] text-[#475569] font-medium">
-            Lobs Companion
-          </div>
-          <h1 className="text-[36px] font-semibold text-[#F1F5F9] leading-tight tracking-tight">
+      <div className="w-full max-w-[1100px] px-10 py-10 flex flex-col gap-10">
+        {/* Hero */}
+        <section className="flex flex-col items-center gap-4 pt-4 pb-2 text-center">
+          <h1 className="text-[30px] font-semibold text-[#F1F5F9] leading-tight tracking-tight">
             What should we work on?
           </h1>
-          <p className="text-[14px] text-[#64748B] max-w-md">
+          <p className="text-[13.5px] text-[#64748B] max-w-md">
             Describe a deliverable. Claude plans, you approve, it runs.
           </p>
-          <div className="w-full max-w-[680px] mt-4">
+          <div className="w-full max-w-[720px] mt-3">
             <TaskPromptInput />
           </div>
         </section>
@@ -68,12 +66,32 @@ export function HomeView() {
           </Section>
         )}
 
-        <Section title="Projects">
-          <Grid cols={3}>
-            {projectList.map((p) => (
-              <ProjectCard key={p.id} project={p} />
-            ))}
-          </Grid>
+        <Section
+          title="Projects"
+          action={
+            <Button size="md" variant="secondary" onClick={() => setShowNewProjectModal(true)}>
+              + New project
+            </Button>
+          }
+        >
+          {projectList.length === 0 ? (
+            <div className="text-[13px] text-[#94A3B8] px-6 py-10 border border-dashed border-white/10 rounded-[12px] text-center flex flex-col items-center gap-4">
+              <div>
+                No projects yet. Projects scope Claude to a directory —
+                <br />
+                memory, file edits, and routines all live inside one.
+              </div>
+              <Button size="md" variant="primary" onClick={() => setShowNewProjectModal(true)}>
+                + Create your first project
+              </Button>
+            </div>
+          ) : (
+            <Grid cols={3}>
+              {projectList.map((p) => (
+                <ProjectCard key={p.id} project={p} />
+              ))}
+            </Grid>
+          )}
         </Section>
 
         <Section

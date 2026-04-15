@@ -7,13 +7,13 @@
     "scripts": {
         "build": "npm run build --workspace=packages/config --workspace=packages/tools --workspace=packages/llm --workspace=packages/runner --workspace=packages/memory --workspace=packages/app-runtime",
         "typecheck": "npm run typecheck --workspace=packages/config --workspace=packages/tools --workspace=packages/llm --workspace=packages/runner --workspace=packages/memory --workspace=packages/app-runtime",
+        "test": "npm run test --workspace=packages/app-runtime",
         "clean": "npm run clean --workspace=packages/config --workspace=packages/tools --workspace=packages/llm --workspace=packages/runner --workspace=packages/memory --workspace=packages/app-runtime",
         "bootstrap": "bash scripts/bootstrap-home.sh",
         "daemon": "cd packages/app-runtime && node --experimental-vm-modules dist/index.js --daemon",
-        "swift:generate": "cd app && xcodegen generate",
-        "swift:build": "cd app && xcodebuild -scheme Companion -configuration Debug build",
-        "swift:open": "cd app && open Companion.xcodeproj",
-        "dev": "npm run bootstrap && (npm run daemon &) && npm run swift:open"
+        "dev": "npm run bootstrap && npm run build && cd app && npx tauri dev",
+        "app:build": "npm run build && cd app && npx tauri build --bundles app",
+        "app:bundle": "npm run build && cd app && npx tauri build"
     },
     "workspaces": [
         "packages/*"

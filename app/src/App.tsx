@@ -5,10 +5,11 @@ import { ProjectView } from "./views/ProjectView";
 import { TaskView } from "./views/TaskView";
 import { RoutineEditor } from "./views/RoutineEditor";
 import { NewTaskModal } from "./views/NewTaskModal";
+import { NewProjectModal } from "./views/NewProjectModal";
 import { CommandPalette } from "./components/CommandPalette";
 import { SettingsView } from "./components/SettingsView";
 import { AboutView } from "./components/AboutView";
-import { DisconnectedBanner } from "./components/DisconnectedBanner";
+import { TopBar } from "./components/TopBar";
 
 export default function App() {
   const view = useAppStore((s) => s.ui.view);
@@ -19,14 +20,13 @@ export default function App() {
   const setShowSettings = useAppStore((s) => s.setShowSettings);
   const setShowAbout = useAppStore((s) => s.setShowAbout);
   const setShowNewTaskModal = useAppStore((s) => s.setShowNewTaskModal);
+  const setShowNewProjectModal = useAppStore((s) => s.setShowNewProjectModal);
   const setShowRoutineEditor = useAppStore((s) => s.setShowRoutineEditor);
-  const toggleLeftRail = useAppStore((s) => s.toggleLeftRail);
   const toggleArtifactsSidebar = useAppStore((s) => s.toggleArtifactsSidebar);
   const openHome = useAppStore((s) => s.openHome);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore when typing in inputs, except for ⌘-prefixed shortcuts.
       const target = e.target as HTMLElement;
       const inField =
         target.tagName === "INPUT" ||
@@ -47,13 +47,12 @@ export default function App() {
             e.preventDefault();
             setShowNewTaskModal(true);
             return;
-          case "b":
-            e.preventDefault();
-            toggleLeftRail();
-            return;
           case "j":
-            e.preventDefault();
-            toggleArtifactsSidebar();
+            // Only toggle artifacts sidebar when a task is open.
+            if (useAppStore.getState().ui.view === "task") {
+              e.preventDefault();
+              toggleArtifactsSidebar();
+            }
             return;
           case "h":
             e.preventDefault();
@@ -68,6 +67,7 @@ export default function App() {
         setShowAbout(false);
         setShowRoutineEditor(false);
         setShowNewTaskModal(false);
+        setShowNewProjectModal(false);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -77,15 +77,14 @@ export default function App() {
     setShowSettings,
     setShowAbout,
     setShowNewTaskModal,
+    setShowNewProjectModal,
     setShowRoutineEditor,
-    toggleLeftRail,
     toggleArtifactsSidebar,
     openHome,
   ]);
 
   return (
     <div className="flex flex-col flex-1 min-w-0 min-h-0 bg-[#0A0A0F] text-[#F1F5F9] relative">
-      {/* Ambient background orbs */}
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0 overflow-hidden"
@@ -93,6 +92,8 @@ export default function App() {
         <div className="absolute -top-40 -left-40 w-[520px] h-[520px] rounded-full bg-[#6366F1] opacity-[0.08] blur-[120px]" />
         <div className="absolute bottom-[-200px] right-[-120px] w-[460px] h-[460px] rounded-full bg-[#10B981] opacity-[0.05] blur-[140px]" />
       </div>
+
+      <TopBar />
 
       <div className="relative flex-1 flex flex-col overflow-hidden min-w-0 min-h-0">
         {view === "home" && <HomeView />}
@@ -107,7 +108,7 @@ export default function App() {
       {showAbout && <AboutView onClose={() => setShowAbout(false)} />}
       <RoutineEditor />
       <NewTaskModal />
-      <DisconnectedBanner />
+      <NewProjectModal />
     </div>
   );
 }

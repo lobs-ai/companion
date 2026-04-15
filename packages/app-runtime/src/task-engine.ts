@@ -84,6 +84,10 @@ export class TaskEngine {
 
   constructor(private deps: EngineDeps) {}
 
+  setLLM(llm: LLMClient): void {
+    this.deps.llm = llm;
+  }
+
   async start(task: TaskRecord): Promise<void> {
     const project = this.deps.resolveProject(task.projectId);
     if (!project) {

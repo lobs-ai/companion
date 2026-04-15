@@ -16,6 +16,14 @@ import type {
 import { seedProjects, seedTasks, seedRoutines } from "./seed";
 import { bridge } from "../bridge";
 
+export function loadDemoSeed() {
+  useAppStore.setState({
+    projects: seedProjects(),
+    tasks: seedTasks(),
+    routines: seedRoutines(),
+  });
+}
+
 interface AppState {
   // Bridge
   bridgeConnected: boolean;
@@ -65,6 +73,7 @@ interface AppState {
   setShowAbout: (show: boolean) => void;
   setShowRoutineEditor: (show: boolean, routineId?: string) => void;
   setShowNewTaskModal: (show: boolean) => void;
+  setShowNewProjectModal: (show: boolean) => void;
   toggleLeftRail: () => void;
   toggleArtifactsSidebar: () => void;
 
@@ -132,9 +141,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   bridgeConnected: false,
   setBridgeConnected: (v) => set({ bridgeConnected: v }),
 
-  projects: seedProjects(),
-  tasks: seedTasks(),
-  routines: seedRoutines(),
+  projects: {},
+  tasks: {},
+  routines: {},
 
   hydrate: (data) =>
     set(() => ({
@@ -208,6 +217,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     showAbout: false,
     showRoutineEditor: false,
     showNewTaskModal: false,
+    showNewProjectModal: false,
     leftRailCollapsed: false,
     artifactsSidebarCollapsed: false,
   },
@@ -309,6 +319,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setShowRoutineEditor: (show, routineId) =>
     set((s) => ({ ui: { ...s.ui, showRoutineEditor: show, routineEditorId: routineId } })),
   setShowNewTaskModal: (show) => set((s) => ({ ui: { ...s.ui, showNewTaskModal: show } })),
+  setShowNewProjectModal: (show) => set((s) => ({ ui: { ...s.ui, showNewProjectModal: show } })),
   toggleLeftRail: () => set((s) => ({ ui: { ...s.ui, leftRailCollapsed: !s.ui.leftRailCollapsed } })),
   toggleArtifactsSidebar: () =>
     set((s) => ({ ui: { ...s.ui, artifactsSidebarCollapsed: !s.ui.artifactsSidebarCollapsed } })),
@@ -321,6 +332,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       lastActiveAt: nowISO(),
     };
     set((s) => ({ projects: { ...s.projects, [project.id]: project } }));
+    if (get().bridgeConnected) {
+      void bridge.createProject({
+        name: project.name,
+        rootPath: project.rootPath,
+        description: project.description,
+        instructions: project.instructions,
+        filesWatched: project.filesWatched,
+        color: project.color,
+      } as unknown as Parameters<typeof bridge.createProject>[0]);
+    }
     return project;
   },
   updateProject: (id, updates) =>
