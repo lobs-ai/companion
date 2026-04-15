@@ -14,12 +14,29 @@ import type { ToolResult } from "./types.js";
 
 // ── Tool Entry ────────────────────────────────────────────────────────────────
 
+export interface ToolExecuteOptions {
+  signal?: AbortSignal;
+  onProgress?: (chunk: string, stream?: "stdout" | "stderr" | "info") => void;
+}
+
+export interface ToolExecuteSideEffects {
+  newCwd?: string;
+  filesWritten?: string[];
+  filesDeleted?: string[];
+  filesEdited?: string[];
+}
+
 export interface ToolEntry {
   definition: ToolDefinition;
   execute: (
     params: Record<string, unknown>,
     cwd: string,
-  ) => Promise<{ output: string; isError?: boolean }>;
+    options?: ToolExecuteOptions,
+  ) => Promise<{
+    output: string;
+    isError?: boolean;
+    sideEffects?: ToolExecuteSideEffects;
+  }>;
 }
 
 // ── Registry ──────────────────────────────────────────────────────────────────
@@ -59,7 +76,8 @@ export async function executeTool(
   params: Record<string, unknown>,
   toolUseId: string,
   cwd: string,
-): Promise<ToolResult> {
+  options?: ToolExecuteOptions,
+): Promise<ToolResult & { sideEffects?: ToolExecuteSideEffects }> {
   const entry = tools.get(name);
 
   if (!entry) {
@@ -71,11 +89,12 @@ export async function executeTool(
   }
 
   try {
-    const result = await entry.execute(params, cwd);
+    const result = await entry.execute(params, cwd, options);
     return {
       toolUseId,
       content: result.output,
       is_error: result.isError ?? false,
+      sideEffects: result.sideEffects,
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -85,4 +104,9 @@ export async function executeTool(
       is_error: true,
     };
   }
+}
+
+/** Internal accessor for tests and adapters. */
+export function getToolEntry(name: string): ToolEntry | undefined {
+  return tools.get(name);
 }

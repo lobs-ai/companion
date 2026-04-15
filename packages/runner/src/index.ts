@@ -51,5 +51,10 @@ export {
   registerTool,
   getToolDefinitions,
   executeTool,
+  getToolEntry,
 } from "./tool-registry.js";
-export type { ToolEntry } from "./tool-registry.js";
+export type {
+  ToolEntry,
+  ToolExecuteOptions,
+  ToolExecuteSideEffects,
+} from "./tool-registry.js";

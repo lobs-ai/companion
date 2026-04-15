@@ -7,6 +7,7 @@
     "scripts": {
         "build": "npm run build --workspace=packages/config --workspace=packages/tools --workspace=packages/llm --workspace=packages/runner --workspace=packages/memory --workspace=packages/app-runtime",
         "typecheck": "npm run typecheck --workspace=packages/config --workspace=packages/tools --workspace=packages/llm --workspace=packages/runner --workspace=packages/memory --workspace=packages/app-runtime",
+        "test": "npm run test --workspace=packages/app-runtime",
         "clean": "npm run clean --workspace=packages/config --workspace=packages/tools --workspace=packages/llm --workspace=packages/runner --workspace=packages/memory --workspace=packages/app-runtime",
         "bootstrap": "bash scripts/bootstrap-home.sh",
         "daemon": "cd packages/app-runtime && node --experimental-vm-modules dist/index.js --daemon",

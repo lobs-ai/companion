@@ -57,6 +57,28 @@ export interface Approval {
   resolvedAt?: string;
 }
 
+export type TaskToolCallStatus =
+  | "running"
+  | "awaiting_approval"
+  | "succeeded"
+  | "failed"
+  | "rejected"
+  | "cancelled";
+
+export interface TaskToolCall {
+  id: string;
+  stepId?: string;
+  name: string;
+  input: Record<string, unknown>;
+  status: TaskToolCallStatus;
+  output?: string;
+  outputTruncated?: boolean;
+  isError?: boolean;
+  startedAt: string;
+  endedAt?: string;
+  durationMs?: number;
+}
+
 export interface TaskRecord {
   id: string;
   projectId: string;
@@ -66,6 +88,7 @@ export interface TaskRecord {
   plan?: Plan;
   artifacts: TaskArtifact[];
   approvals: Approval[];
+  toolCalls?: TaskToolCall[];
   createdAt: string;
   updatedAt: string;
   routineId?: string;
@@ -106,6 +129,7 @@ export type FrontendToRuntimeMessage =
   | { type: "task_cancel"; params: { taskId: string } }
   | { type: "task_pause"; params: { taskId: string } }
   | { type: "task_resume"; params: { taskId: string } }
+  | { type: "task_tool_cancel"; params: { taskId: string; toolCallId: string } }
   | { type: "project_create"; params: { project: Omit<ProjectRecord, "id" | "createdAt" | "lastActiveAt"> } }
   | { type: "project_update"; params: { id: string; updates: Partial<ProjectRecord> } }
   | { type: "routine_create"; params: { routine: Omit<RoutineRecord, "id" | "createdAt"> } }
@@ -148,7 +172,49 @@ export type RuntimeToFrontendMessage =
     }
   | { type: "task_approval"; params: { taskId: string; approval: Approval } }
   | { type: "task_artifact"; params: { taskId: string; artifact: TaskArtifact } }
-  | { type: "task_tool_call"; params: { taskId: string; toolCallId: string; name: string; input: Record<string, unknown>; status: string } }
+  | {
+      type: "task_tool_call";
+      params: {
+        taskId: string;
+        toolCallId: string;
+        stepId?: string;
+        name: string;
+        input: Record<string, unknown>;
+        status: "running" | "awaiting_approval";
+      };
+    }
+  | {
+      type: "task_tool_progress";
+      params: {
+        taskId: string;
+        toolCallId: string;
+        chunk: string;
+        stream: "stdout" | "stderr" | "info";
+        seq: number;
+      };
+    }
+  | {
+      type: "task_tool_result";
+      params: {
+        taskId: string;
+        toolCallId: string;
+        status: "succeeded" | "failed" | "rejected" | "cancelled";
+        output: string;
+        outputTruncated: boolean;
+        isError: boolean;
+        durationMs: number;
+      };
+    }
+  | {
+      type: "task_tool_error";
+      params: {
+        taskId: string;
+        toolCallId: string;
+        code: string;
+        message: string;
+        retryable: boolean;
+      };
+    }
   | { type: "task_finished"; params: { taskId: string; status: TaskStatus } }
   | { type: "project_upserted"; params: { project: ProjectRecord } }
   | { type: "routine_upserted"; params: { routine: RoutineRecord } }

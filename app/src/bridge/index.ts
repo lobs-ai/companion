@@ -40,7 +40,10 @@ export interface BridgeHandlers {
   onTaskActivity?: (p: { taskId: string; event: Record<string, unknown> }) => void;
   onTaskApproval?: (p: { taskId: string; approval: Record<string, unknown> }) => void;
   onTaskArtifact?: (p: { taskId: string; artifact: Record<string, unknown> }) => void;
-  onTaskToolCall?: (p: { taskId: string; toolCallId: string; name: string; input: Record<string, unknown>; status: string }) => void;
+  onTaskToolCall?: (p: { taskId: string; toolCallId: string; stepId?: string; name: string; input: Record<string, unknown>; status: "running" | "awaiting_approval" }) => void;
+  onTaskToolProgress?: (p: { taskId: string; toolCallId: string; chunk: string; stream: "stdout" | "stderr" | "info"; seq: number }) => void;
+  onTaskToolResult?: (p: { taskId: string; toolCallId: string; status: "succeeded" | "failed" | "rejected" | "cancelled"; output: string; outputTruncated: boolean; isError: boolean; durationMs: number }) => void;
+  onTaskToolError?: (p: { taskId: string; toolCallId: string; code: string; message: string; retryable: boolean }) => void;
   onTaskFinished?: (p: { taskId: string; status: string }) => void;
   onProjectUpserted?: (p: { project: ProjectRecord }) => void;
   onRoutineUpserted?: (p: { routine: RoutineRecord }) => void;
@@ -68,6 +71,9 @@ export async function initBridge(handlers: BridgeHandlers): Promise<boolean> {
   await sub("task:task_approval", handlers.onTaskApproval);
   await sub("task:task_artifact", handlers.onTaskArtifact);
   await sub("task:task_tool_call", handlers.onTaskToolCall);
+  await sub("task:task_tool_progress", handlers.onTaskToolProgress);
+  await sub("task:task_tool_result", handlers.onTaskToolResult);
+  await sub("task:task_tool_error", handlers.onTaskToolError);
   await sub("task:task_finished", handlers.onTaskFinished);
   await sub("task:project_upserted", handlers.onProjectUpserted);
   await sub("task:routine_upserted", handlers.onRoutineUpserted);
@@ -111,6 +117,8 @@ export const bridge = {
   cancel: (taskId: string) => send({ type: "task_cancel", params: { taskId } }),
   pause: (taskId: string) => send({ type: "task_pause", params: { taskId } }),
   resume: (taskId: string) => send({ type: "task_resume", params: { taskId } }),
+  cancelTool: (taskId: string, toolCallId: string) =>
+    send({ type: "task_tool_cancel", params: { taskId, toolCallId } }),
 
   createProject: (project: Omit<ProjectRecord, "id" | "createdAt" | "lastActiveAt">) =>
     send({ type: "project_create", params: { project } }),
