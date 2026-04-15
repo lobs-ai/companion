@@ -87,17 +87,20 @@ html {
 
 .input {
   width: 100%;
-  padding: 8px 10px;
+  padding: 10px 14px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
+  border-radius: 9px;
   color: var(--color-text-primary);
   font-size: 13px;
+  line-height: 1.4;
   outline: none;
-  transition: border-color 120ms, background 120ms;
+  transition: border-color 120ms, background 120ms, box-shadow 120ms;
 }
+.input:hover { border-color: rgba(255, 255, 255, 0.14); }
 .input::placeholder { color: var(--color-text-muted); }
 .input:focus {
   border-color: rgba(99, 102, 241, 0.6);
   background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
 }
