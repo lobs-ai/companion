@@ -159,6 +159,17 @@ const PROVIDER_BY_ID: Record<ProviderId, ProviderDef> = Object.fromEntries(
   PROVIDERS.map((p) => [p.id, p]),
 ) as Record<ProviderId, ProviderDef>;
 
+const SUPPORTS_DISCOVERY = new Set<ProviderId>([
+  "anthropic",
+  "openai",
+  "openrouter",
+  "lmstudio",
+  "openai-compatible",
+  "kimi",
+  "minimax",
+  "z-ai",
+]);
+
 async function tauriInvoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -187,6 +198,9 @@ export function SettingsView({ onClose }: Props) {
   const [keysLoaded, setKeysLoaded] = useState(false);
   const [defaultProjectPath, setDefaultProjectPath] = useState("");
   const [savedPulse, setSavedPulse] = useState<string | null>(null);
+  const [discovered, setDiscovered] = useState<Partial<Record<ProviderId, { value: string; label: string }[]>>>({});
+  const [discovering, setDiscovering] = useState<ProviderId | null>(null);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -232,6 +246,34 @@ export function SettingsView({ onClose }: Props) {
 
   const reveal = async (path: string) => {
     await tauriInvoke("reveal_path", { path });
+  };
+
+  const refreshModels = async (providerId: ProviderId) => {
+    setDiscovering(providerId);
+    setDiscoverError(null);
+    const keyOrUrl = keys[providerId] ?? "";
+    const isUrlLikeField = providerId === "lmstudio" || providerId === "openai-compatible";
+    const result = await tauriInvoke<{ id: string; label?: string }[]>(
+      "list_provider_models",
+      {
+        args: {
+          provider: providerId,
+          api_key: isUrlLikeField ? undefined : keyOrUrl,
+          base_url: isUrlLikeField ? keyOrUrl : undefined,
+        },
+      },
+    );
+    setDiscovering(null);
+    if (!result) {
+      setDiscoverError("Discovery failed. Check the key/endpoint and try again.");
+      return;
+    }
+    const models = result.map((m) => ({
+      value: m.id,
+      label: m.label ?? m.id,
+    }));
+    setDiscovered((prev) => ({ ...prev, [providerId]: models }));
+    pulse(`${PROVIDER_BY_ID[providerId].label}: ${models.length} models`);
   };
 
   const activeProvider =
@@ -341,18 +383,44 @@ export function SettingsView({ onClose }: Props) {
                     </div>
                   </Field>
 
-                  <Field label="Model">
-                    <select
-                      value={selectedModel}
-                      onChange={(e) => setModel(e.target.value)}
-                      className="input"
-                    >
-                      {activeProvider.models.map((m) => (
-                        <option key={m.value} value={m.value} className="bg-[#0F0F17]">
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
+                  <Field
+                    label="Model"
+                    hint={
+                      SUPPORTS_DISCOVERY.has(activeProvider.id)
+                        ? "Click Refresh to list live models from the provider."
+                        : undefined
+                    }
+                  >
+                    <div className="flex gap-2">
+                      <select
+                        value={selectedModel}
+                        onChange={(e) => setModel(e.target.value)}
+                        className="input flex-1"
+                      >
+                        {(discovered[activeProvider.id] ?? activeProvider.models).map((m) => (
+                          <option key={m.value} value={m.value} className="bg-[#0F0F17]">
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      {SUPPORTS_DISCOVERY.has(activeProvider.id) && (
+                        <button
+                          onClick={() => refreshModels(activeProvider.id)}
+                          disabled={discovering === activeProvider.id}
+                          className="px-4 py-2 rounded-[9px] text-[12px] font-medium border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] text-[#CBD5E1] hover:text-[#F1F5F9] transition-colors disabled:opacity-50 disabled:cursor-wait shrink-0"
+                        >
+                          {discovering === activeProvider.id ? "Loading…" : "Refresh"}
+                        </button>
+                      )}
+                    </div>
+                    {discoverError && discovering === null && (
+                      <span className="text-[11px] text-[#F87171] mt-1">{discoverError}</span>
+                    )}
+                    {discovered[activeProvider.id] && (
+                      <span className="text-[11px] text-[#10B981] mt-1">
+                        {discovered[activeProvider.id]!.length} live models loaded.
+                      </span>
+                    )}
                   </Field>
 
                   <Field label={`Temperature — ${temperature.toFixed(2)}`}>

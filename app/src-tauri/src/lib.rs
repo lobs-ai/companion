@@ -89,6 +89,136 @@ fn reveal_path(path: String) -> Result<(), String> {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct ListModelsArgs {
+    provider: String,
+    api_key: Option<String>,
+    base_url: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct ModelInfo {
+    id: String,
+    label: Option<String>,
+}
+
+#[tauri::command]
+async fn list_provider_models(args: ListModelsArgs) -> Result<Vec<ModelInfo>, String> {
+    let key = args.api_key.unwrap_or_default();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let (url, auth) = match args.provider.as_str() {
+        "anthropic" => (
+            "https://api.anthropic.com/v1/models".to_string(),
+            AuthStyle::Anthropic(key.clone()),
+        ),
+        "openai" => (
+            "https://api.openai.com/v1/models".to_string(),
+            AuthStyle::Bearer(key.clone()),
+        ),
+        "openrouter" => (
+            "https://openrouter.ai/api/v1/models".to_string(),
+            AuthStyle::Bearer(key.clone()),
+        ),
+        "lmstudio" => {
+            let base = args
+                .base_url
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "http://localhost:1234/v1".to_string());
+            (format!("{}/models", base.trim_end_matches('/')), AuthStyle::None)
+        }
+        "openai-compatible" => {
+            let base = args
+                .base_url
+                .clone()
+                .ok_or_else(|| "base_url required for openai-compatible".to_string())?;
+            (
+                format!("{}/models", base.trim_end_matches('/')),
+                if key.is_empty() { AuthStyle::None } else { AuthStyle::Bearer(key.clone()) },
+            )
+        }
+        "kimi" => (
+            "https://api.moonshot.cn/v1/models".to_string(),
+            AuthStyle::Bearer(key.clone()),
+        ),
+        "minimax" => (
+            "https://api.minimaxi.chat/v1/models".to_string(),
+            AuthStyle::Bearer(key.clone()),
+        ),
+        "z-ai" => (
+            "https://open.bigmodel.cn/api/paas/v4/models".to_string(),
+            AuthStyle::Bearer(key.clone()),
+        ),
+        other => return Err(format!("model discovery not supported for '{}'", other)),
+    };
+
+    let mut req = client.get(&url);
+    match auth {
+        AuthStyle::Bearer(k) => {
+            if k.is_empty() {
+                return Err("API key missing".into());
+            }
+            req = req.bearer_auth(k);
+        }
+        AuthStyle::Anthropic(k) => {
+            if k.is_empty() {
+                return Err("API key missing".into());
+            }
+            req = req
+                .header("x-api-key", k)
+                .header("anthropic-version", "2023-06-01");
+        }
+        AuthStyle::None => {}
+    }
+
+    let resp = req.send().await.map_err(|e| e.to_string())?;
+    let status = resp.status();
+    let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        let msg = body
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(|m| m.as_str())
+            .unwrap_or("request failed");
+        return Err(format!("{}: {}", status, msg));
+    }
+
+    // Normalize: most providers return { data: [{id, ...}] }; Anthropic returns
+    // { data: [{id, display_name, ...}] } too. A few return a bare array.
+    let items: Vec<serde_json::Value> = match body.get("data") {
+        Some(serde_json::Value::Array(arr)) => arr.clone(),
+        _ => match body.as_array() {
+            Some(arr) => arr.clone(),
+            None => return Err("unexpected response shape".into()),
+        },
+    };
+
+    let mut out: Vec<ModelInfo> = items
+        .into_iter()
+        .filter_map(|v| {
+            let id = v.get("id").and_then(|x| x.as_str()).map(String::from)?;
+            let label = v
+                .get("display_name")
+                .or_else(|| v.get("name"))
+                .and_then(|x| x.as_str())
+                .map(String::from);
+            Some(ModelInfo { id, label })
+        })
+        .collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(out)
+}
+
+enum AuthStyle {
+    Bearer(String),
+    Anthropic(String),
+    None,
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -99,6 +229,7 @@ pub fn run() {
             save_config,
             load_config,
             reveal_path,
+            list_provider_models,
             task_bridge::task_bridge_start,
             task_bridge::task_bridge_send,
         ])
