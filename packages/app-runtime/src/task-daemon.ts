@@ -64,10 +64,7 @@ class TaskDaemon {
     for (const tool of ALL_TOOLS) {
       registerTool(tool.definition.name, {
         definition: tool.definition as unknown as ToolDefinition,
-        execute: async (params, cwd) => {
-          const r = await tool.executor(params, cwd);
-          return typeof r === "string" ? { output: r } : { output: r.result };
-        },
+        execute: tool.execute,
       });
     }
     const toolDefs = getToolDefinitions([

@@ -51,5 +51,48 @@ export {
   registerTool,
   getToolDefinitions,
   executeTool,
+  setDefaultToolRegistry,
+  getDefaultToolRegistry,
 } from "./tool-registry.js";
 export type { ToolEntry } from "./tool-registry.js";
+
+// ── Tool providers (MCP + builtin) ───────────────────────────────────────────
+export {
+  createToolRegistry,
+  BuiltinProvider,
+  McpProvider,
+  McpClient,
+  StdioTransport,
+  SseTransport,
+  loadMcpConfig,
+  expandPlaceholders,
+  expandServerConfig,
+  sanitizeNamePart,
+  namespacedToolName,
+  parseNamespacedToolName,
+} from "./tool-providers/index.js";
+export type {
+  ToolRegistry,
+  CreateToolRegistryOptions,
+  ToolProvider,
+  ProviderToolEntry,
+  ProviderState,
+  ToolExecutionContext,
+  BuiltinToolEntry,
+  McpProviderOptions,
+  Transport,
+  McpTool,
+  McpCallResult,
+  McpClientOptions,
+  McpConfigFile,
+  McpServerConfig,
+  McpStdioServerConfig,
+  McpSseServerConfig,
+  LoadedMcpConfig,
+  LoadMcpConfigOptions,
+  JsonRpcMessage,
+  JsonRpcRequest,
+  JsonRpcNotification,
+  JsonRpcSuccess,
+  JsonRpcError,
+} from "./tool-providers/index.js";

@@ -9,7 +9,7 @@ export interface ToolDefinition {
   input_schema: Record<string, unknown>;
 }
 
-/** Result from a tool executor — either a plain string or a structured result with optional side effects */
+/** Result from a raw tool function — either a plain string or a structured result with optional side effects */
 export type ToolExecutorResult =
   | string
   | { result: string; sideEffects?: ToolSideEffects };
@@ -20,14 +20,22 @@ export interface ToolSideEffects {
   newCwd?: string;
 }
 
-/** Function signature for tool execution */
+/** Raw function signature for a built-in tool. */
 export type ToolExecutor = (
   params: Record<string, unknown>,
   cwd: string,
 ) => Promise<ToolExecutorResult>;
 
-/** A registered tool entry */
+/**
+ * Unified tool entry — matches the `ToolProvider.execute` contract.
+ *
+ * `execute` returns a normalized `{ output, isError? }` shape so that
+ * built-in tools, MCP tools, and custom providers all share one interface.
+ */
 export interface ToolEntry {
   definition: ToolDefinition;
-  executor: ToolExecutor;
+  execute: (
+    params: Record<string, unknown>,
+    cwd: string,
+  ) => Promise<{ output: string; isError?: boolean }>;
 }

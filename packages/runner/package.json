@@ -19,7 +19,8 @@
     "build": "tsc",
     "build:watch": "tsc --watch",
     "typecheck": "tsc --noEmit",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "test": "tsc && node --test dist/tool-providers/__tests__/*.test.js"
   },
   "dependencies": {
     "@agentic/llm": "^0.1.0",
