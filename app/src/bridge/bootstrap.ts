@@ -9,7 +9,17 @@ import type {
   Approval,
   Artifact,
   ActivityEvent,
+  FileEdit,
+  FileEditKind,
 } from "../types";
+
+const nowISO = () => new Date().toISOString();
+
+function inferKind(name: string): FileEditKind {
+  if (name === "delete" || name === "remove" || name === "rm") return "delete";
+  if (name === "write") return "write";
+  return "edit";
+}
 
 /**
  * Bootstraps the runtime bridge. If the Node task-daemon is reachable, flips
@@ -78,6 +88,77 @@ export async function bootstrapBridge(): Promise<void> {
     onRuntimeClosed: () => useAppStore.getState().setBridgeConnected(false),
     onTaskFinished: ({ taskId, status }) =>
       useAppStore.getState().applyTaskStatus(taskId, status as Task["status"]),
+    onToolCallPendingApproval: ({ taskId, toolUseId, approvalId, path, kind, before, after }) => {
+      const edit: FileEdit = {
+        id: toolUseId,
+        taskId,
+        path,
+        kind,
+        before,
+        after,
+        status: "pending",
+        approvalId,
+        createdAt: nowISO(),
+      };
+      useAppStore.getState().upsertFileEdit(edit);
+    },
+    onToolApplied: ({ taskId, toolUseId, path, before, after }) => {
+      const store = useAppStore.getState();
+      const existing = store.tasks[taskId]?.fileEdits?.[toolUseId];
+      if (!existing) {
+        if (path !== undefined) {
+          store.upsertFileEdit({
+            id: toolUseId,
+            taskId,
+            path,
+            kind: before == null ? "write" : after == null ? "delete" : "edit",
+            before: before ?? null,
+            after: after ?? null,
+            status: "applied",
+            createdAt: nowISO(),
+            resolvedAt: nowISO(),
+          });
+        }
+        return;
+      }
+      store.setFileEditStatus(taskId, toolUseId, "applied");
+    },
+    onToolRejected: ({ taskId, toolUseId, reason }) =>
+      useAppStore.getState().setFileEditStatus(taskId, toolUseId, "rejected", reason),
+    onToolReverted: ({ taskId, toolUseId }) =>
+      useAppStore.getState().setFileEditStatus(taskId, toolUseId, "reverted"),
+    // Fallback mapping if spec #1 emits task_tool_call / task_tool_result with sideEffects.
+    onTaskToolCall: ({ taskId, toolCallId, name, input, sideEffects }) => {
+      const files = [
+        ...(sideEffects?.filesWritten ?? []),
+        ...(sideEffects?.filesPatched ?? []),
+      ];
+      if (files.length === 0) return;
+      const kind = inferKind(name);
+      for (const path of files) {
+        useAppStore.getState().upsertFileEdit({
+          id: files.length === 1 ? toolCallId : `${toolCallId}:${path}`,
+          taskId,
+          path,
+          kind,
+          before: typeof input?.old_string === "string" ? (input.old_string as string) : null,
+          after: typeof input?.new_string === "string" ? (input.new_string as string) : typeof input?.content === "string" ? (input.content as string) : null,
+          status: "pending",
+          createdAt: nowISO(),
+        });
+      }
+    },
+    onTaskToolResult: ({ taskId, toolCallId, isError, sideEffects }) => {
+      const files = [
+        ...(sideEffects?.filesWritten ?? []),
+        ...(sideEffects?.filesPatched ?? []),
+      ];
+      if (files.length === 0) return;
+      const ids = files.length === 1 ? [toolCallId] : files.map((p) => `${toolCallId}:${p}`);
+      for (const id of ids) {
+        useAppStore.getState().setFileEditStatus(taskId, id, isError ? "rejected" : "applied");
+      }
+    },
   });
   store.setBridgeConnected(ok);
   if (!ok) {
