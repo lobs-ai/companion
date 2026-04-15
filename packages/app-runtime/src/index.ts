@@ -180,11 +180,7 @@ function registerTools() {
     const def = tool.definition;
     registerTool(def.name, {
       definition: def as unknown as ToolDefinition,
-      execute: async (params, cwd) => {
-        const result = await tool.executor(params, cwd);
-        const normalized = normalizeToolResult(result);
-        return { output: normalized.output, isError: normalized.isError };
-      },
+      execute: tool.execute,
     });
   }
 

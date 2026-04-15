@@ -382,14 +382,12 @@ function normalizeToolResult(result: ToolExecutorResult): { output: string; isEr
   return { output: result.result, isError: result.sideEffects ? undefined : false };
 }
 
+
 function registerAllTools(): void {
   for (const tool of ALL_TOOLS) {
     registerTool(tool.definition.name, {
       definition: tool.definition as unknown as ToolDefinition,
-      execute: async (params, cwd) => {
-        const result = await tool.executor(params, cwd);
-        return normalizeToolResult(result);
-      },
+      execute: tool.execute,
     });
   }
 
@@ -500,7 +498,6 @@ async function runAgentTurn(
           ),
         ]);
         const normalized = normalizeToolResult(result);
-
         send({
           type: "tool_output",
           params: {
