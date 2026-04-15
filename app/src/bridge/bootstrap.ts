@@ -49,14 +49,33 @@ export async function bootstrapBridge(): Promise<void> {
       useAppStore.getState().applyTaskApproval(taskId, approval as unknown as Approval),
     onTaskArtifact: ({ taskId, artifact }) =>
       useAppStore.getState().applyTaskArtifact(taskId, artifact as unknown as Artifact),
-    onTaskToolCall: (p) =>
+    onTaskToolCall: (p) => {
       useAppStore.getState().applyTaskToolCall(p.taskId, {
         toolCallId: p.toolCallId,
         stepId: p.stepId,
         name: p.name,
         input: p.input,
         status: p.status,
-      }),
+      });
+      const files = [
+        ...(p.sideEffects?.filesWritten ?? []),
+        ...(p.sideEffects?.filesPatched ?? []),
+      ];
+      if (files.length === 0) return;
+      const kind = inferKind(p.name);
+      for (const path of files) {
+        useAppStore.getState().upsertFileEdit({
+          id: files.length === 1 ? p.toolCallId : `${p.toolCallId}:${path}`,
+          taskId: p.taskId,
+          path,
+          kind,
+          before: typeof p.input?.old_string === "string" ? (p.input.old_string as string) : null,
+          after: typeof p.input?.new_string === "string" ? (p.input.new_string as string) : typeof p.input?.content === "string" ? (p.input.content as string) : null,
+          status: "pending",
+          createdAt: nowISO(),
+        });
+      }
+    },
     onTaskToolProgress: (p) =>
       useAppStore.getState().applyTaskToolProgress(p.taskId, {
         toolCallId: p.toolCallId,
@@ -64,7 +83,7 @@ export async function bootstrapBridge(): Promise<void> {
         stream: p.stream,
         seq: p.seq,
       }),
-    onTaskToolResult: (p) =>
+    onTaskToolResult: (p) => {
       useAppStore.getState().applyTaskToolResult(p.taskId, {
         toolCallId: p.toolCallId,
         status: p.status,
@@ -72,7 +91,17 @@ export async function bootstrapBridge(): Promise<void> {
         outputTruncated: p.outputTruncated,
         isError: p.isError,
         durationMs: p.durationMs,
-      }),
+      });
+      const files = [
+        ...(p.sideEffects?.filesWritten ?? []),
+        ...(p.sideEffects?.filesPatched ?? []),
+      ];
+      if (files.length === 0) return;
+      const ids = files.length === 1 ? [p.toolCallId] : files.map((path) => `${p.toolCallId}:${path}`);
+      for (const id of ids) {
+        useAppStore.getState().setFileEditStatus(p.taskId, id, p.isError ? "rejected" : "applied");
+      }
+    },
     onTaskToolError: (p) =>
       useAppStore.getState().applyTaskToolError(p.taskId, {
         toolCallId: p.toolCallId,
@@ -127,38 +156,6 @@ export async function bootstrapBridge(): Promise<void> {
       useAppStore.getState().setFileEditStatus(taskId, toolUseId, "rejected", reason),
     onToolReverted: ({ taskId, toolUseId }) =>
       useAppStore.getState().setFileEditStatus(taskId, toolUseId, "reverted"),
-    // Fallback mapping if spec #1 emits task_tool_call / task_tool_result with sideEffects.
-    onTaskToolCall: ({ taskId, toolCallId, name, input, sideEffects }) => {
-      const files = [
-        ...(sideEffects?.filesWritten ?? []),
-        ...(sideEffects?.filesPatched ?? []),
-      ];
-      if (files.length === 0) return;
-      const kind = inferKind(name);
-      for (const path of files) {
-        useAppStore.getState().upsertFileEdit({
-          id: files.length === 1 ? toolCallId : `${toolCallId}:${path}`,
-          taskId,
-          path,
-          kind,
-          before: typeof input?.old_string === "string" ? (input.old_string as string) : null,
-          after: typeof input?.new_string === "string" ? (input.new_string as string) : typeof input?.content === "string" ? (input.content as string) : null,
-          status: "pending",
-          createdAt: nowISO(),
-        });
-      }
-    },
-    onTaskToolResult: ({ taskId, toolCallId, isError, sideEffects }) => {
-      const files = [
-        ...(sideEffects?.filesWritten ?? []),
-        ...(sideEffects?.filesPatched ?? []),
-      ];
-      if (files.length === 0) return;
-      const ids = files.length === 1 ? [toolCallId] : files.map((p) => `${toolCallId}:${p}`);
-      for (const id of ids) {
-        useAppStore.getState().setFileEditStatus(taskId, id, isError ? "rejected" : "applied");
-      }
-    },
   });
   store.setBridgeConnected(ok);
   if (!ok) {
