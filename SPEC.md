@@ -12,7 +12,7 @@ A personal AI companion that lives on Rafe's Mac, always ready, deeply contextua
 
 **Core metaphor:** Not a chatbot. A **collaborator**. Someone sitting next to you who already knows your codebase, your writing style, your deadlines, your taste.
 
-**Primary inspiration:** Claude Code's CLI product quality + Claude Cowork's persistent session model + the permanence and depth of Lobs's memory system. Built as a native Swift app, not a terminal tool.
+**Primary inspiration:** Claude Code's CLI product quality + Claude Cowork's persistent session model + the permanence and depth of Lobs's memory system. Built as a native macOS app using **Tauri + React**, not a terminal tool.
 
 ---
 
@@ -300,6 +300,45 @@ Built on `agentic/packages/llm` with provider abstraction.
 
 ```
 ┌─────────────────────────────────────────────────────────┐
+│                    Tauri + React App                     │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────┐ │
+│  │ Context     │  │ Conversation│  │ Tool Output      │ │
+│  │ Panel       │  │ Panel       │  │ Panel            │ │
+│  └─────────────┘  └─────────────┘  └─────────────────┘ │
+│  ┌─────────────────────────────────────────────────────┐│
+│  │ Input Bar                                            ││
+│  └─────────────────────────────────────────────────────┘│
+├─────────────────────────────────────────────────────────┤
+│                    Tauri (Rust)                         │
+│  Window management, keyboard shortcuts, menu bar        │
+│  Native file dialogs, Unix socket bridge                │
+├─────────────────────────────────────────────────────────┤
+│                 Tauri ↔ Node.js Bridge                  │
+│  (Unix domain socket at ~/.lobs-companion/run/agent.sock)│
+│  React owns the UI. Node.js owns the agent runtime.     │
+├─────────────────────────────────────────────────────────┤
+│              Node.js Agent Runtime (TypeScript)          │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────────┐  │
+│  │ Runner   │ │ Memory   │ │ Tools    │ │ LLM        │  │
+│  │ Package  │ │ Package  │ │ Package  │ │ Package    │  │
+│  └──────────┘ └──────────┘ └──────────┘ └────────────┘  │
+│  ┌──────────────────────────────────────────────────┐   │
+│  │ Config Package                                    │   │
+│  └──────────────────────────────────────────────────┘   │
+├─────────────────────────────────────────────────────────┤
+│              React State (Zustand)                      │
+│  Conversation state, panel visibility, current project  │
+│  Memory search results, session list                     │
+├─────────────────────────────────────────────────────────┤
+│              Local File System                          │
+│  ~/.lobs-companion/                                     │
+│  ├── config.json                                        │
+│  ├── sessions/                                          │
+│  ├── memory/                                            │
+│  └── projects/                                         │
+└─────────────────────────────────────────────────────────┘
+```
+┌─────────────────────────────────────────────────────────┐
 │                    SwiftUI App                          │
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────────┐ │
 │  │ Context     │  │ Conversation│  │ Tool Output      │ │
@@ -338,25 +377,23 @@ Built on `agentic/packages/llm` with provider abstraction.
 └─────────────────────────────────────────────────────────┘
 ```
 
-### Swift ↔ Node.js Bridge
+### Tauri ↔ Node.js Bridge
 
 **Design decision: Separate processes, not a single process.**
 
 Why:
 - The agent runtime (TypeScript/Node.js) is CPU-intensive and I/O-heavy
-- The Swift UI needs to stay responsive regardless of what the agent is doing
+- The React UI needs to stay responsive regardless of what the agent is doing
 - We want the agent runtime to be swappable (could run it remotely)
-- It keeps the Swift codebase clean of Node.js complexity
+- It keeps the React codebase clean of Node.js complexity
 
 **Bridge protocol:**
-- Swift spawns the Node.js runtime as a child process
-- Communication via JSON-RPC over stdin/stdout
-- Swift sends: user messages, tool results, file contents, UI events
+- Tauri spawns the Node.js runtime as a child process
+- Communication via JSON-RPC over a Unix domain socket at `~/.lobs-companion/run/agent.sock`
+- Tauri sends: user messages, tool results, file contents, UI events
 - Node.js sends: token stream, tool calls, status updates, session state
 - The bridge is thin — just message serialization and deserialization
 - Both sides maintain their own state; the bridge is the sync layer
-
-**Alternative considered:** XPC service. More native to macOS but adds complexity. Start with child process + JSON-RPC; migrate to XPC later if performance demands it.
 
 ### Data Flow
 
@@ -410,10 +447,10 @@ Swift updates Conversation Panel + Tool Output Panel
 
 **Deliverable:** `npx companion run --project ~/paw/paw-hub` works in terminal.
 
-### Phase 2: Swift Shell (UI framework, no agent integration)
-**Goal:** Build the window, panels, and input bar in SwiftUI. No backend yet.
+### Phase 2: Tauri + React Shell (UI framework, no agent integration)
+**Goal:** Build the window, panels, and input bar in React + Tauri. No backend yet.
 
-- [ ] Set up XcodeGen project with SwiftUI + AppKit hybrid
+- [ ] Set up Tauri project with React + TypeScript frontend
 - [ ] Main window with three-panel layout
 - [ ] Panel show/hide and resize with smooth animation
 - [ ] Input bar with multi-line text, send button, keyboard shortcuts
@@ -424,16 +461,16 @@ Swift updates Conversation Panel + Tool Output Panel
 **Deliverable:** A beautiful UI that does nothing yet. Every pixel correct.
 
 ### Phase 3: Bridge
-**Goal:** Swift talks to the Node.js runtime.
+**Goal:** Tauri + React talks to the Node.js runtime.
 
-- [ ] Spawn Node.js runtime as child process from Swift
-- [ ] JSON-RPC message protocol (stdin/stdout)
-- [ ] Token streaming from Node.js to Swift
-- [ ] Tool calls from Node.js → Swift (display + execute locally)
-- [ ] File read/write from Swift (no shell access from Node.js)
+- [ ] Spawn Node.js runtime as child process from Tauri
+- [ ] Unix socket connection (Rust `tokio` + `tokio-net`) for JSON-RPC
+- [ ] Token streaming from Node.js to React UI
+- [ ] Tool calls from Node.js → React (display + execute locally)
+- [ ] File read/write from Tauri (no shell access from Node.js)
 - [ ] Error handling and reconnection logic
 
-**Deliverable:** The Swift app can run the agent and display its output.
+**Deliverable:** The React app can run the agent and display its output.
 
 ### Phase 4: Memory System
 **Goal:** Permanent memory that improves over time.
@@ -549,15 +586,19 @@ dotenv             — local .env for development
 chalk              — terminal color output (for Phase 1 dev)
 ```
 
-### Swift / Xcode
+### Tauri / React / Rust
 
 ```
-# Frameworks (all native)
-SwiftUI         — UI framework
-AppKit          — window management, keyboard shortcuts
-Foundation      — file system, networking
-Combine         — reactive data flow
-XcodeGen        — project generation (dev tooling)
+# Frontend
+React           — UI framework
+TypeScript      — type-safe JavaScript
+Zustand         — state management
+Tailwind CSS    — utility-first styling
+
+# Native shell
+Tauri           — Rust-based native macOS app
+Rust            — native integration (socket, menu, shortcuts)
+tokio           — async runtime for Unix socket bridge
 ```
 
 ---

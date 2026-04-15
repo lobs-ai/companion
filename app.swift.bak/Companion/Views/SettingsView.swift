@@ -4,6 +4,19 @@ struct SettingsView: View {
     @EnvironmentObject var appState: AppState
     @Binding var isPresented: Bool
 
+    @State private var anthropicKey = ""
+    @State private var openaiKey = ""
+    @State private var openrouterKey = ""
+    @State private var showRestartAlert = false
+    @State private var keysSaved = false
+
+    private let keysPath: String
+
+    init(isPresented: Binding<Bool>) {
+        self._isPresented = isPresented
+        self.keysPath = NSHomeDirectory() + "/.lobs-companion/keys.json"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -25,6 +38,47 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
+                    Section {
+                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+                            Text("API Keys")
+                                .font(DesignTokens.Typography.muted)
+                                .foregroundColor(DesignTokens.Colors.textMuted)
+
+                            TextField("Anthropic API Key", text: $anthropicKey)
+                                .textFieldStyle(.plain)
+                                .font(DesignTokens.Typography.code)
+                                .padding(DesignTokens.Spacing.sm)
+                                .background(DesignTokens.Colors.glassSurface)
+                                .cornerRadius(DesignTokens.Radius.card)
+
+                            TextField("OpenAI API Key", text: $openaiKey)
+                                .textFieldStyle(.plain)
+                                .font(DesignTokens.Typography.code)
+                                .padding(DesignTokens.Spacing.sm)
+                                .background(DesignTokens.Colors.glassSurface)
+                                .cornerRadius(DesignTokens.Radius.card)
+
+                            TextField("OpenRouter API Key", text: $openrouterKey)
+                                .textFieldStyle(.plain)
+                                .font(DesignTokens.Typography.code)
+                                .padding(DesignTokens.Spacing.sm)
+                                .background(DesignTokens.Colors.glassSurface)
+                                .cornerRadius(DesignTokens.Radius.card)
+
+                            if keysSaved {
+                                Text("Keys saved. Restart daemon to apply.")
+                                    .font(DesignTokens.Typography.muted)
+                                    .foregroundColor(DesignTokens.Colors.success)
+                            }
+
+                            Button("Save Keys") {
+                                saveKeys()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .padding(.top, DesignTokens.Spacing.xs)
+                        }
+                    }
+
                     Section {
                         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
                             Text("Provider")
@@ -100,10 +154,13 @@ struct SettingsView: View {
                 .padding(DesignTokens.Spacing.md)
             }
         }
-        .frame(width: 350, height: 500)
+        .frame(width: 350, height: 550)
         .background(DesignTokens.Colors.background)
         .cornerRadius(DesignTokens.Radius.modal)
         .shadow(color: .black.opacity(0.3), radius: 20)
+        .onAppear {
+            loadKeys()
+        }
         .onChange(of: appState.selectedProvider) { _, _ in
             appState.persistState()
         }
@@ -113,6 +170,36 @@ struct SettingsView: View {
         .onChange(of: appState.temperature) { _, _ in
             appState.persistState()
         }
+        .alert("Restart Required", isPresented: $showRestartAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("API key changes will take effect after restarting the daemon.")
+        }
+    }
+
+    private func loadKeys() {
+        guard let data = FileManager.default.contents(atPath: keysPath),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
+            return
+        }
+        anthropicKey = json["anthropic"] ?? ""
+        openaiKey = json["openai"] ?? ""
+        openrouterKey = json["openrouter"] ?? ""
+    }
+
+    private func saveKeys() {
+        let keys: [String: String] = [
+            "anthropic": anthropicKey,
+            "openai": openaiKey,
+            "openrouter": openrouterKey
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: keys) else {
+            return
+        }
+        FileManager.default.createFile(atPath: keysPath, contents: data)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keysPath)
+        keysSaved = true
+        showRestartAlert = true
     }
 }
 

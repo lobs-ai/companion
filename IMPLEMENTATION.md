@@ -92,33 +92,33 @@ Each milestone has a **scope**, a **deliverable**, and **exit criteria**. Exit c
 - Cancel mid-stream works: tokens stop, status arrives, next `user_message` is accepted cleanly.
 - Tool confirmation round-trip works: bridge client receives `tool_call` with the flag, replies with approve/reject, agent proceeds or skips.
 
-### M5 — Swift shell (2 weeks)
+### M5 — Tauri + React shell (2 weeks)
 
 **Scope.** Beautiful UI, no agent wired in yet.
 
-- XcodeGen project under `app/`.
-- Main window with three-panel layout (Context | Conversation | Tool Output) and always-visible Input Bar.
-- Panel show/hide/resize with spring animation.
-- Command palette (⌘K) skeleton.
-- Keyboard shortcuts registered (⌘K, ⌘Enter, ⌘B, ⌘J, Esc).
-- Design tokens in a single Swift file (colors, spacing, typography) matching SPEC §3.
-- Mock conversation data so the panels look alive.
+- Set up Tauri project with React + TypeScript frontend under `app/`
+- Main window with three-panel layout (Context | Conversation | Tool Output) and always-visible Input Bar
+- Panel show/hide/resize with spring animation
+- Command palette (⌘K) skeleton
+- Keyboard shortcuts registered (⌘K, ⌘Enter, ⌘B, ⌘J, Esc)
+- Design tokens in a single CSS file (colors, spacing, typography) matching SPEC §3
+- Mock conversation data so the panels look alive
 
 **Exit.**
-- `xcodebuild` produces a runnable `.app`.
+- `npm run tauri build` produces a runnable `.app`.
 - All panels animate smoothly. Keyboard shortcuts fire the right actions (even if those actions are stubs).
 - Window chrome, glass morphism, and typography match the spec pixel-for-pixel on a Retina display.
 
 ### M6 — Bridge integration (1 week)
 
-**Scope.** Swift talks to the Node runtime.
+**Scope.** Tauri + React talks to the Node runtime.
 
-- Swift spawns `companion-runtime --daemon` as a child process.
-- `NWConnection` to the Unix socket; newline-framed JSON-RPC codec.
-- Conversation panel wired to `token` and `tool_call` streams.
-- Tool Output panel renders `tool_output` events (terminal output, diffs).
-- Confirm/reject UI for `requires_confirmation: true` tool calls.
-- Crash handling: if the Node process dies, show an inline error and offer to restart.
+- Tauri spawns `companion-runtime --daemon` as a child process
+- Unix socket connection via Rust `tokio` + `tokio-net` for JSON-RPC
+- Conversation panel wired to `token` and `tool_call` streams
+- Tool Output panel renders `tool_output` events (terminal output, diffs)
+- Confirm/reject UI for `requires_confirmation: true` tool calls
+- Crash handling: if the Node process dies, show an inline error and offer to restart
 
 **Exit.**
 - Type a message in the UI. Get a streamed response. See tool calls render. Confirm a destructive op. See the diff.
