@@ -108,3 +108,7 @@ npm run swift:build
 M1–M4 complete. M5 (Tauri + React shell) in progress.
 
 See [SPEC.md](./SPEC.md) for design details and [IMPLEMENTATION.md](./IMPLEMENTATION.md) for milestone definitions.
+
+## License
+
+MIT — see [LICENSE.txt](./LICENSE.txt).
